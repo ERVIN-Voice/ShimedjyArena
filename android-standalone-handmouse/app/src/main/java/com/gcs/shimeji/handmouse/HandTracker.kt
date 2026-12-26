@@ -52,10 +52,24 @@ class HandTracker(
     @Volatile
     private var frameIntervalMs: Long = 33L
 
-    fun start(frontCamera: Boolean, mirrorLandmarks: Boolean, targetFps: Float = 30f) {
-        val interval = (1000f / targetFps.coerceIn(12f, 45f)).toLong().coerceIn(22L, 90L)
+    @Volatile
+    private var captureWidth: Int = 288
+
+    @Volatile
+    private var captureHeight: Int = 216
+
+    fun start(
+        frontCamera: Boolean,
+        mirrorLandmarks: Boolean,
+        targetFps: Float = 45f,
+        width: Int = 288,
+        height: Int = 216,
+    ) {
+        val interval = (1000f / targetFps.coerceIn(12f, 60f)).toLong().coerceIn(15L, 90L)
+        val safeWidth = width.coerceIn(160, 480)
+        val safeHeight = height.coerceIn(120, 360)
         if (isRunning.get() && useFrontCamera == frontCamera && mirrorX == mirrorLandmarks &&
-            frameIntervalMs == interval
+            frameIntervalMs == interval && captureWidth == safeWidth && captureHeight == safeHeight
         ) {
             return
         }
@@ -63,6 +77,8 @@ class HandTracker(
         useFrontCamera = frontCamera
         mirrorX = mirrorLandmarks
         frameIntervalMs = interval
+        captureWidth = safeWidth
+        captureHeight = safeHeight
         leftFilter.reset()
         rightFilter.reset()
 
@@ -148,7 +164,7 @@ class HandTracker(
         val executor = analysisExecutor ?: return
         @Suppress("DEPRECATION")
         val imageAnalysis = ImageAnalysis.Builder()
-            .setTargetResolution(Size(320, 240))
+            .setTargetResolution(Size(captureWidth, captureHeight))
             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
             .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
             .build()

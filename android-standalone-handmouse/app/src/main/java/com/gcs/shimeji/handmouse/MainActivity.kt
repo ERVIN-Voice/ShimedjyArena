@@ -24,6 +24,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
@@ -243,10 +244,29 @@ private fun MainScreen(
                 checked = settings.showHud,
                 onChange = { onSettingsChange(settings.copy(showHud = it)) },
             )
-            SwitchRow(
-                label = "⚡ Быстрый отклик (30 FPS + предсказание курсора)",
-                checked = settings.fastResponse,
-                onChange = { onSettingsChange(settings.copy(fastResponse = it)) },
+            Text("Скорость отклика", color = Color(0xFFCBD7EE), fontSize = 12.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = settings.speedProfile == SpeedProfile.SMOOTH,
+                    onClick = { onSettingsChange(settings.copy(speedProfile = SpeedProfile.SMOOTH)) },
+                    label = { Text("Плавно") },
+                )
+                FilterChip(
+                    selected = settings.speedProfile == SpeedProfile.FAST,
+                    onClick = { onSettingsChange(settings.copy(speedProfile = SpeedProfile.FAST)) },
+                    label = { Text("Быстро") },
+                )
+                FilterChip(
+                    selected = settings.speedProfile == SpeedProfile.TURBO,
+                    onClick = { onSettingsChange(settings.copy(speedProfile = SpeedProfile.TURBO)) },
+                    label = { Text("Турбо ⚡") },
+                )
+            }
+            Text(
+                "Турбо: 45 FPS, кадр ${settings.captureWidth}×${settings.captureHeight}, предсказание курсора 55 мс, клик ~0.08 с. " +
+                    "Сглаживание курсора идёт на 60+ Гц между кадрами камеры. Больше FPS = выше расход батареи.",
+                color = Color(0xFF93A7C8),
+                fontSize = 11.sp,
             )
         }
 

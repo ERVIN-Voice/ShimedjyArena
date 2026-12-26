@@ -12,6 +12,7 @@ import android.graphics.PixelFormat
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import android.view.Choreographer
 import android.view.Gravity
 import android.view.WindowManager
 import androidx.core.app.NotificationCompat
@@ -37,6 +38,11 @@ class HandMouseOverlayService : LifecycleService() {
     private var viewAttached: Boolean = false
     private var warnedAboutAccessibility: Boolean = false
 
+    private val cursorAnimator = CursorAnimator()
+    private var choreographer: Choreographer? = null
+    private var cursorFrameCallback: Choreographer.FrameCallback? = null
+    private var lastFrameNanos: Long = 0L
+
     override fun onCreate() {
         super.onCreate()
         prefs = HandMousePreferences(this)
@@ -46,6 +52,7 @@ class HandMouseOverlayService : LifecycleService() {
         createNotificationChannel()
         startForeground(NOTIFICATION_ID, buildNotification())
         attachOverlay()
+        startCursorLoop()
         startTracking()
         HandMouseRuntimeState.setRunning(true)
         HandMouseRuntimeState.setAccessibilityConnected(HandMouseAccessibilityService.isEnabled(this))
@@ -78,6 +85,7 @@ class HandMouseOverlayService : LifecycleService() {
         HandMouseRuntimeState.setRunning(false)
         HandMouseRuntimeState.setCursorLabel("Остановлено")
         HandMouseRuntimeState.setCameraStatus("Остановлена")
+        stopCursorLoop()
         runCatching { tracker?.stop() }
         tracker = null
         HandMouseAccessibilityService.instance?.cancelDrag()
@@ -115,15 +123,51 @@ class HandMouseOverlayService : LifecycleService() {
         tracker.start(
             frontCamera = settings.useFrontCamera,
             mirrorLandmarks = settings.mirrorX && settings.useFrontCamera,
-            targetFps = if (settings.fastResponse) 30f else 18f,
+            targetFps = settings.targetFps,
+            width = settings.captureWidth,
+            height = settings.captureHeight,
         )
     }
 
     private fun handleHands(pair: HandPair) {
         val state = controller.update(pair)
-        overlayView?.update(state, settings.showHud)
+        // Hand the tracked position to the display-rate animator, then draw its current frame
+        cursorAnimator.setTarget(state.cursorX, state.cursorY)
+        val shown = state.copy(cursorX = cursorAnimator.x, cursorY = cursorAnimator.y)
+        overlayView?.update(shown, settings.showHud)
         HandMouseRuntimeState.setCursorLabel(state.label)
         execute(state.command)
+    }
+
+    /** Repaint the cursor at display rate (60-120 Hz) between camera frames. */
+    private fun startCursorLoop() {
+        if (cursorFrameCallback != null) return
+        val choreographer = Choreographer.getInstance()
+        this.choreographer = choreographer
+        lastFrameNanos = 0L
+        val callback = object : Choreographer.FrameCallback {
+            override fun doFrame(frameTimeNanos: Long) {
+                val dt = if (lastFrameNanos == 0L) {
+                    0.016f
+                } else {
+                    ((frameTimeNanos - lastFrameNanos) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
+                }
+                lastFrameNanos = frameTimeNanos
+                if (cursorAnimator.step(dt)) {
+                    overlayView?.moveCursor(cursorAnimator.x, cursorAnimator.y)
+                }
+                choreographer.postFrameCallback(this)
+            }
+        }
+        cursorFrameCallback = callback
+        choreographer.postFrameCallback(callback)
+    }
+
+    private fun stopCursorLoop() {
+        val callback = cursorFrameCallback ?: return
+        choreographer?.removeFrameCallback(callback)
+        cursorFrameCallback = null
+        choreographer = null
     }
 
     private fun execute(command: PhoneCommand?) {

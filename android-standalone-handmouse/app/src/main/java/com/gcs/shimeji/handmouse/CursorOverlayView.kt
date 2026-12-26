@@ -68,6 +68,13 @@ class CursorOverlayView(context: Context) : View(context) {
 
     private val ringRect = RectF()
 
+    /** Called from the display-rate animator: mutates only the position and repaints. */
+    fun moveCursor(px: Float, py: Float) {
+        cursorX = px
+        cursorY = py
+        invalidate()
+    }
+
     fun update(state: PhoneControlState, hudEnabled: Boolean) {
         cursorX = state.cursorX
         cursorY = state.cursorY

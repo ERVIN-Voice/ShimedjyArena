@@ -5,31 +5,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-/** Persisted user settings for the phone gesture mouse. */
-data class HandMouseSettings(
-    val sensitivity: Float = 1.35f,
-    val tapConfirmSec: Float = 0.12f,
-    val dragHoldSec: Float = 0.34f,
-    val scrollSensitivity: Float = 22f,
-    val mirrorX: Boolean = true,
-    val showHud: Boolean = true,
-    val useFrontCamera: Boolean = true,
-    val freezeOnPrePinch: Boolean = true,
-    val fastResponse: Boolean = true,
-) {
-    fun toConfig(screenWidth: Float, screenHeight: Float): PhoneControlConfig = PhoneControlConfig(
-        screenWidth = screenWidth,
-        screenHeight = screenHeight,
-        sensitivity = sensitivity.coerceIn(1f, 2.2f),
-        tapConfirmSec = tapConfirmSec.coerceIn(0f, 0.4f),
-        dragHoldSec = dragHoldSec.coerceIn(0.15f, 0.9f),
-        scrollSensitivity = scrollSensitivity.coerceIn(6f, 60f),
-        freezeOnPrePinch = freezeOnPrePinch,
-        smoothingAlpha = if (fastResponse) 0.55f else 0.30f,
-        predictiveLookAheadSec = if (fastResponse) 0.035f else 0.012f,
-    )
-}
-
 /** Live state shared between the overlay service and the Compose UI. */
 object HandMouseRuntimeState {
     private val _isRunning = MutableStateFlow(false)
@@ -84,7 +59,7 @@ class HandMousePreferences(context: Context) {
         showHud = prefs.getBoolean(KEY_SHOW_HUD, true),
         useFrontCamera = prefs.getBoolean(KEY_FRONT_CAMERA, true),
         freezeOnPrePinch = prefs.getBoolean(KEY_FREEZE, true),
-        fastResponse = prefs.getBoolean(KEY_FAST_RESPONSE, true),
+        speedProfile = prefs.getInt(KEY_SPEED_PROFILE, SpeedProfile.TURBO).coerceIn(0, 2),
     )
 
     fun save(settings: HandMouseSettings) {
@@ -97,7 +72,7 @@ class HandMousePreferences(context: Context) {
             .putBoolean(KEY_SHOW_HUD, settings.showHud)
             .putBoolean(KEY_FRONT_CAMERA, settings.useFrontCamera)
             .putBoolean(KEY_FREEZE, settings.freezeOnPrePinch)
-            .putBoolean(KEY_FAST_RESPONSE, settings.fastResponse)
+            .putInt(KEY_SPEED_PROFILE, settings.speedProfile.coerceIn(0, 2))
             .apply()
     }
 
@@ -111,6 +86,6 @@ class HandMousePreferences(context: Context) {
         private const val KEY_SHOW_HUD = "show_hud"
         private const val KEY_FRONT_CAMERA = "front_camera"
         private const val KEY_FREEZE = "freeze_pre_pinch"
-        private const val KEY_FAST_RESPONSE = "fast_response"
+        private const val KEY_SPEED_PROFILE = "speed_profile"
     }
 }

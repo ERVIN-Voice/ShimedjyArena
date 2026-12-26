@@ -210,4 +210,45 @@ class TwoHandPhoneControllerTest {
         )
         assertNull(blocked.command)
     }
+
+    @Test
+    fun cursorAnimatorConvergesSmoothlyAndFrameRateIndependently() {
+        val animator = CursorAnimator(responseHz = 26f)
+        animator.snapTo(0f, 0f)
+        animator.setTarget(1000f, 500f)
+
+        var frames = 0
+        while (animator.step(1f / 60f)) {
+            frames += 1
+            if (frames > 2000) break
+        }
+        assertEquals(1000f, animator.x, 1f)
+        assertEquals(500f, animator.y, 1f)
+        assertTrue("should converge in a handful of frames, was $frames", frames < 200)
+
+        val at60 = CursorAnimator(responseHz = 26f).apply {
+            snapTo(0f, 0f)
+            setTarget(1000f, 0f)
+            repeat(6) { step(1f / 60f) }
+        }
+        val at30 = CursorAnimator(responseHz = 26f).apply {
+            snapTo(0f, 0f)
+            setTarget(1000f, 0f)
+            repeat(3) { step(1f / 30f) }
+        }
+        assertEquals(at60.x, at30.x, 15f)
+    }
+
+    @Test
+    fun turboProfileHasLowerLatencyThanSmoothProfile() {
+        val smooth = HandMouseSettings(speedProfile = SpeedProfile.SMOOTH).toConfig(1000f, 2000f)
+        val turbo = HandMouseSettings(speedProfile = SpeedProfile.TURBO).toConfig(1000f, 2000f)
+
+        assertTrue(turbo.tapConfirmSec < smooth.tapConfirmSec)
+        assertTrue(turbo.dragHoldSec < smooth.dragHoldSec)
+        assertTrue(turbo.predictiveLookAheadSec > smooth.predictiveLookAheadSec)
+        assertTrue(turbo.smoothingAlpha > smooth.smoothingAlpha)
+        assertTrue(SpeedProfile.targetFps(SpeedProfile.TURBO) >= 45f)
+        assertTrue(SpeedProfile.captureWidth(SpeedProfile.TURBO) < SpeedProfile.captureWidth(SpeedProfile.SMOOTH))
+    }
 }
