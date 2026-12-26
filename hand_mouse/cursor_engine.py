@@ -16,12 +16,21 @@ Designed specifically to eliminate the #1 cause of misclicks in webcam hand-mous
      upgrades to Drag & Drop (mouse_down -> move -> mouse_up on release).
    - Two pinches within `double_click_window_sec` magnetically snap the 2nd click onto
      the 1st click pixel for effortless double-clicking.
-4. Gesture Map:
-   - Point (1 finger) / Open hand (when palm-scroll disabled) -> Aim & move cursor
-   - Pinch (thumb + index) -> Freeze target + Left Click / Double Click / Hold+Move = Drag
-   - Peace (2 fingers, V-sign) -> Freeze target + hold confirmation -> Right Click
-   - Open Palm (4-5 fingers, when palm-scroll enabled) -> Smooth vertical scrolling
-   - Fist -> Clutch / Pause (cursor freezes so you can reposition your hand comfortably)
+4. Gesture Map (two-hand, every pose of both hands is mapped):
+   Leading hand (drives the cursor):
+   - Point / neutral -> aim & move cursor
+   - Pinch -> freeze target + Left Click / Double Click / Hold+Move = Drag
+   - Peace -> freeze target + hold confirmation -> Right Click
+   - Fist -> vertical wheel scrolling (move the fist up / down)
+   - Open Palm -> horizontal wheel scrolling (move the palm left / right)
+   Second hand (never moves the cursor):
+   - Pinch -> Right Click at the frozen pixel
+   - Peace -> Double Click
+   - Fist -> cursor freeze / clutch (reposition the leading hand freely)
+   - Open Palm -> vertical wheel scrolling
+   - Point -> precision mode (slow, damped cursor while held)
+   Both hands:
+   - Peace + Peace (0.6 s) -> emergency stop: pause / resume everything
 5. Physical Mouse Yield: if you grab your real mouse and move it > 24 px away from the
    hand cursor, gesture movement politely yields for ~1.2 s instead of fighting you.
 """
@@ -91,10 +100,13 @@ class HandMouseConfig:
     drag_hold_sec: float = 0.34            # Hold pinch >= 0.34s OR move > drag_start_px -> drag
     drag_start_px: float = 28.0
 
-    # Open-palm scrolling
-    palm_scroll_enabled: bool = True
+    # Scrolling: FIST of the leading hand = vertical wheel, OPEN PALM = horizontal wheel
     scroll_deadzone_norm: float = 0.022
     scroll_sensitivity: float = 24.0       # Wheel notches per normalized screen height moved
+    scroll_on_fist: bool = True            # leading hand FIST -> vertical scroll
+    fist_scroll_boost: float = 0.85
+    hscroll_on_palm: bool = True           # leading hand OPEN PALM -> horizontal scroll
+    palm_scroll_enabled: bool = True       # second hand OPEN PALM -> vertical scroll
 
     # Yield automatically if user moves their physical mouse
     yield_to_physical_mouse: bool = True
@@ -116,7 +128,9 @@ class HandMouseConfig:
     second_clutch_on_fist: bool = True        # second-hand fist freezes the cursor
     second_palm_scroll: bool = True           # second-hand open palm scrolls the wheel
     second_scroll_sensitivity: float = 30.0   # wheel notches per normalized height
-    emergency_stop_hold_sec: float = 0.6      # both fists held -> pause / resume
+    second_point_precision: bool = True       # second-hand POINT -> precise (slow) cursor
+    precision_scale: float = 0.35
+    emergency_stop_hold_sec: float = 0.6      # both PEACE held -> pause / resume
 
     def active_zone_rect(self) -> tuple[float, float, float, float]:
         x0 = max(0.02, min(0.42, float(self.active_zone_x0)))
@@ -263,9 +277,11 @@ class HandMouseController:
         self._right_click_fired: bool = False
         self._last_right_click_t: float = 0.0
 
-        # Scroll anchor
+        # Scroll anchors (leading hand: fist = vertical, palm = horizontal)
         self._scroll_last_y: float | None = None
         self._scroll_accum: float = 0.0
+        self._hscroll_last_x: float | None = None
+        self._hscroll_accum: float = 0.0
 
         # Two-hand state: second hand triggers actions at the frozen target pixel
         self._second_gesture: GestureType = GestureType.NONE
@@ -276,6 +292,7 @@ class HandMouseController:
         self._second_scroll_accum: float = 0.0
         self._second_scroll_dir: float = 0.0
         self._second_clutch: bool = False
+        self._precision_active: bool = False
         self._second_label: str = ""
         self._both_fist_since: float | None = None
         self._emergency_latch: bool = False
@@ -311,6 +328,8 @@ class HandMouseController:
         self._right_click_fired = False
         self._scroll_last_y = None
         self._scroll_accum = 0.0
+        self._hscroll_last_x = None
+        self._hscroll_accum = 0.0
         self._second_scroll_last_y = None
         self._second_scroll_accum = 0.0
         self._second_fired = False
@@ -377,6 +396,7 @@ class HandMouseController:
         self._second_scroll_accum = 0.0
         self._second_scroll_dir = 0.0
         self._second_clutch = False
+        self._precision_active = False
         self._second_label = ""
 
     def _update_emergency_stop(
@@ -384,16 +404,17 @@ class HandMouseController:
         event: GestureEvent,
         second_gesture: GestureType | None,
         t: float,
-    ) -> None:
-        both_fists = (
+    ) -> bool:
+        """Both hands showing PEACE (V-sign) = emergency stop. Returns True while active."""
+        combo_active = (
             event.hand.detected
-            and event.gesture == GestureType.FIST
-            and second_gesture == GestureType.FIST
+            and event.gesture == GestureType.PEACE
+            and second_gesture == GestureType.PEACE
         )
-        if not both_fists:
+        if not combo_active:
             self._both_fist_since = None
             self._emergency_latch = False
-            return
+            return False
         if self._both_fist_since is None:
             self._both_fist_since = t
         held = t - self._both_fist_since
@@ -401,6 +422,7 @@ class HandMouseController:
             self._emergency_paused = not self._emergency_paused
             self._emergency_latch = True
             self.release_all()
+        return True
 
     def _handle_second(self, second: GestureEvent | None, t: float) -> None:
         """Second hand: RMB / double click / clutch / scroll. Never moves the cursor."""
@@ -451,6 +473,11 @@ class HandMouseController:
                 self._second_label = "2×ЛКМ ✓"
             else:
                 self._second_label = "2×ЛКМ ✓" if self._second_fired else "2×ЛКМ"
+            return
+
+        if gesture == GestureType.POINT:
+            self._precision_active = bool(self.config.second_point_precision)
+            self._second_label = "ТОЧНО" if self._precision_active else ""
             return
 
         if gesture == GestureType.FIST:
@@ -504,16 +531,34 @@ class HandMouseController:
         second_gesture = second.gesture if two_hand and second is not None else None
 
         if two_hand and self.config.enabled:
-            self._update_emergency_stop(event, second_gesture, t)
+            combo_active = self._update_emergency_stop(event, second_gesture, t)
+            if combo_active:
+                # Swallow both hands' gestures so the combo never fires RMB / double clicks
+                self.release_all()
+                self._reset_second_state()
+                self._last_mode = PointerMode.PAUSED if self._emergency_paused else PointerMode.CLUTCH
+                return HandMouseFrameState(
+                    mode=self._last_mode,
+                    target_x=self._target_x,
+                    target_y=self._target_y,
+                    raw_screen_x=self._target_x,
+                    raw_screen_y=self._target_y,
+                    target_locked=True,
+                    confirm_progress=0.0,
+                    pending_action="СТОП-КРАН" if self._emergency_paused else "СТОП-КРАН СНЯТ",
+                    gesture=event.gesture,
+                    hand_detected=event.hand.detected,
+                    last_click=self._last_click_flash,
+                    pinch_ratio=event.hand.pinch_ratio,
+                    two_hand=True,
+                    second_gesture=second_gesture,
+                    second_action="✌️✌️ снять стоп-кран" if self._emergency_paused else "✌️✌️ СТОП-КРАН СНЯТ",
+                    emergency_paused=self._emergency_paused,
+                )
             self._handle_second(second, t)
         else:
-            if not (
-                event.hand.detected
-                and event.gesture == GestureType.FIST
-                and second_gesture == GestureType.FIST
-            ):
-                self._both_fist_since = None
-                self._emergency_latch = False
+            self._both_fist_since = None
+            self._emergency_latch = False
             self._reset_second_state()
 
         # Emergency stop stays engaged until both fists are shown again (or F8/panel resume)
@@ -636,26 +681,68 @@ class HandMouseController:
         gesture = event.gesture
 
         # ------------------------------------------------------------------
-        # 1) FIST -> CLUTCH / PAUSE (reposition hand comfortably without moving cursor)
+        # 1) FIST -> VERTICAL WHEEL SCROLL (move the fist up / down)
         # ------------------------------------------------------------------
         if gesture == GestureType.FIST:
             self._finish_pinch(t)
             self._right_hold_start_t = None
             self._right_click_fired = False
-            self._scroll_last_y = None
-            self._scroll_accum = 0.0
-            self._last_mode = PointerMode.CLUTCH
+            self._hscroll_last_x = None
+            self._hscroll_accum = 0.0
+
+            if not self.config.scroll_on_fist:
+                self._scroll_last_y = None
+                self._scroll_accum = 0.0
+                self._locked_pos = (self._target_x, self._target_y)
+                self._last_mode = PointerMode.CLUTCH
+                return HandMouseFrameState(
+                    mode=PointerMode.CLUTCH,
+                    target_x=self._target_x,
+                    target_y=self._target_y,
+                    raw_screen_x=raw_ix,
+                    raw_screen_y=raw_iy,
+                    target_locked=True,
+                    confirm_progress=0.0,
+                    pending_action="ПАУЗА",
+                    gesture=gesture,
+                    hand_detected=True,
+                    last_click=self._last_click_flash,
+                    pinch_ratio=hand.pinch_ratio,
+                )
+
+            self._locked_pos = None
+            scroll_dir = 0.0
+            fist_y = aim_pt.y
+            if self._scroll_last_y is None:
+                self._scroll_last_y = fist_y
+                self._scroll_accum = 0.0
+            else:
+                dy = self._scroll_last_y - fist_y  # fist up -> wheel up
+                if abs(dy) >= self.config.scroll_deadzone_norm:
+                    self._scroll_accum += dy * self.config.scroll_sensitivity * self.config.fist_scroll_boost
+                    self._scroll_last_y = fist_y
+                    if abs(self._scroll_accum) >= 0.45:
+                        notches = round(self._scroll_accum, 2)
+                        self.pointer.scroll(notches, horizontal=False)
+                        scroll_dir = 1.0 if notches > 0 else -1.0
+                        self._scroll_accum = 0.0
+                    else:
+                        scroll_dir = 1.0 if dy > 0 else -1.0
+            self._last_mode = PointerMode.SCROLL
             return HandMouseFrameState(
-                mode=PointerMode.CLUTCH,
+                mode=PointerMode.SCROLL,
                 target_x=self._target_x,
                 target_y=self._target_y,
                 raw_screen_x=raw_ix,
                 raw_screen_y=raw_iy,
-                target_locked=True,
+                target_locked=False,
                 confirm_progress=0.0,
-                pending_action="ПАУЗА",
+                pending_action=(
+                    "СКРОЛЛ ✊ ▲" if scroll_dir > 0 else ("СКРОЛЛ ✊ ▼" if scroll_dir < 0 else "СКРОЛЛ ✊ ⇅")
+                ),
                 gesture=gesture,
                 hand_detected=True,
+                scroll_direction=scroll_dir,
                 last_click=self._last_click_flash,
                 pinch_ratio=hand.pinch_ratio,
             )
@@ -767,6 +854,9 @@ class HandMouseController:
                 pinch_ratio=hand.pinch_ratio,
             )
 
+        self._scroll_last_y = None
+        self._scroll_accum = 0.0
+
         # Pinch released
         if self._pinch_active:
             self._finish_pinch(t)
@@ -819,28 +909,27 @@ class HandMouseController:
         self._right_click_fired = False
 
         # ------------------------------------------------------------------
-        # 4) OPEN PALM (RECEIVE_PET) -> Smooth vertical scrolling (optional)
+        # 4) OPEN PALM (RECEIVE_PET) -> HORIZONTAL wheel scroll (move palm left / right)
         # ------------------------------------------------------------------
-        if gesture == GestureType.RECEIVE_PET and self.config.palm_scroll_enabled:
+        if gesture == GestureType.RECEIVE_PET and self.config.hscroll_on_palm:
             self._locked_pos = None
-            palm_y = aim_pt.y
+            palm_x = aim_pt.x
             scroll_dir = 0.0
-            if self._scroll_last_y is None:
-                self._scroll_last_y = palm_y
-                self._scroll_accum = 0.0
+            if self._hscroll_last_x is None:
+                self._hscroll_last_x = palm_x
+                self._hscroll_accum = 0.0
             else:
-                dy = self._scroll_last_y - palm_y  # Move palm UP -> scroll UP (+delta)
-                if abs(dy) >= self.config.scroll_deadzone_norm:
-                    step = dy * self.config.scroll_sensitivity
-                    self._scroll_accum += step
-                    self._scroll_last_y = palm_y
-                    if abs(self._scroll_accum) >= 0.45:
-                        notches = round(self._scroll_accum, 2)
-                        self.pointer.scroll(notches, horizontal=False)
+                dx = palm_x - self._hscroll_last_x  # palm right -> scroll right
+                if abs(dx) >= self.config.scroll_deadzone_norm:
+                    self._hscroll_accum += dx * self.config.scroll_sensitivity
+                    self._hscroll_last_x = palm_x
+                    if abs(self._hscroll_accum) >= 0.45:
+                        notches = round(self._hscroll_accum, 2)
+                        self.pointer.scroll(notches, horizontal=True)
                         scroll_dir = 1.0 if notches > 0 else -1.0
-                        self._scroll_accum = 0.0
+                        self._hscroll_accum = 0.0
                     else:
-                        scroll_dir = 1.0 if dy > 0 else -1.0
+                        scroll_dir = 1.0 if dx > 0 else -1.0
             self._last_mode = PointerMode.SCROLL
             return HandMouseFrameState(
                 mode=PointerMode.SCROLL,
@@ -848,9 +937,11 @@ class HandMouseController:
                 target_y=self._target_y,
                 raw_screen_x=raw_ix,
                 raw_screen_y=raw_iy,
-                target_locked=True,
+                target_locked=False,
                 confirm_progress=0.0,
-                pending_action="СКРОЛЛ ▲" if scroll_dir > 0 else ("СКРОЛЛ ▼" if scroll_dir < 0 else "СКРОЛЛ ⇅"),
+                pending_action=(
+                    "СКРОЛЛ 🖐 ▶" if scroll_dir > 0 else ("СКРОЛЛ 🖐 ◀" if scroll_dir < 0 else "СКРОЛЛ 🖐 ⇄")
+                ),
                 gesture=gesture,
                 hand_detected=True,
                 scroll_direction=scroll_dir,
@@ -858,8 +949,8 @@ class HandMouseController:
                 pinch_ratio=hand.pinch_ratio,
             )
 
-        self._scroll_last_y = None
-        self._scroll_accum = 0.0
+        self._hscroll_last_x = None
+        self._hscroll_accum = 0.0
 
         # ------------------------------------------------------------------
         # 5) PRE-PINCH FREEZE LOCK (fingers starting to close -> freeze target pixel!)
@@ -924,6 +1015,11 @@ class HandMouseController:
         self._locked_pos = None
         filt_x = self._fx.filter(raw_fx, t)
         filt_y = self._fy.filter(raw_fy, t)
+        if self._precision_active and self.config.second_point_precision:
+            # Second hand holds POINT -> damped, precise cursor (great for tiny buttons)
+            scale = max(0.05, min(1.0, self.config.precision_scale))
+            filt_x = self._target_x + (filt_x - self._target_x) * scale
+            filt_y = self._target_y + (filt_y - self._target_y) * scale
         cand_x, cand_y = bounds.clamp(filt_x, filt_y)
         move_dist = math.hypot(cand_x - self._target_x, cand_y - self._target_y)
         if move_dist >= self.config.deadzone_px or self._last_mode in (PointerMode.IDLE, PointerMode.PAUSED):

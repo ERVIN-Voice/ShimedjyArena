@@ -7,7 +7,8 @@ anti-misclick `HandMouseController`:
   double click, drag & drop, palm scroll.
 * **Second hand** — never moves the pointer, only triggers system actions at the frozen pixel:
   `PINCH` -> RMB, `PEACE` -> double click, `FIST` -> cursor freeze (clutch),
-  open palm -> wheel scroll. Both fists held -> emergency stop (pause / resume).
+  open palm -> vertical wheel scroll, `POINT` -> precision (slow) cursor.
+  Both hands showing `PEACE` for 0.6 s -> emergency stop (pause / resume).
 
 Each hand gets its own `GestureRecognizer`, so a pinch on one hand never leaks its debounce,
 hysteresis or velocity state into the other hand.

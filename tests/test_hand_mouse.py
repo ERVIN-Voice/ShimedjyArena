@@ -169,12 +169,13 @@ def test_double_click_magnetic_snap_and_drag_and_drop() -> None:
     assert "left" not in ptr.pressed
 
 
-def test_right_click_scroll_clutch_and_physical_mouse_yield() -> None:
+def test_right_click_scroll_and_physical_mouse_yield() -> None:
     ptr = VirtualPointerBackend(ScreenBounds(0, 0, 1920, 1080))
     cfg = HandMouseConfig(
         mirror_x=False,
         right_click_confirm_sec=0.25,
-        palm_scroll_enabled=True,
+        scroll_on_fist=True,
+        hscroll_on_palm=True,
         yield_to_physical_mouse=True,
         physical_mouse_override_px=25.0,
         physical_mouse_yield_sec=1.0,
@@ -192,16 +193,18 @@ def test_right_click_scroll_clutch_and_physical_mouse_yield() -> None:
     assert s_rmb.last_click is not None and s_rmb.last_click.kind == "right"
     assert (s_rmb.last_click.x, s_rmb.last_click.y) == aim_pt
 
-    # Open palm moving up -> scroll positive
-    ctrl.update(_hand_event(GestureType.RECEIVE_PET, 0.50, 0.60, t=1.50), now=1.50)
-    s_scr = ctrl.update(_hand_event(GestureType.RECEIVE_PET, 0.50, 0.45, t=1.55), now=1.55)
-    assert s_scr.mode == PointerMode.SCROLL
-    assert any(ev[0] == "scroll" and ev[1] > 0 for ev in ptr.events)
+    # Open palm moving RIGHT -> horizontal wheel scroll
+    ctrl.update(_hand_event(GestureType.RECEIVE_PET, 0.30, 0.50, t=1.50), now=1.50)
+    s_hscr = ctrl.update(_hand_event(GestureType.RECEIVE_PET, 0.60, 0.50, t=1.55), now=1.55)
+    assert s_hscr.mode == PointerMode.SCROLL
+    assert any(ev[0] == "hscroll" for ev in ptr.events)
 
-    # FIST -> Clutch/Pause (cursor freezes while hand moves across frame)
+    # FIST of the leading hand -> vertical wheel scroll (cursor stays put)
     pos_before_fist = (ptr.cursor_x, ptr.cursor_y)
-    s_fist = ctrl.update(_hand_event(GestureType.FIST, 0.80, 0.80, t=1.65), now=1.65)
-    assert s_fist.mode == PointerMode.CLUTCH
+    ctrl.update(_hand_event(GestureType.FIST, 0.55, 0.65, t=1.65), now=1.65)
+    s_fist = ctrl.update(_hand_event(GestureType.FIST, 0.55, 0.35, t=1.75), now=1.75)
+    assert s_fist.mode == PointerMode.SCROLL
+    assert any(ev[0] == "scroll" and ev[1] > 0 for ev in ptr.events)
     assert (ptr.cursor_x, ptr.cursor_y) == pos_before_fist
 
     # User grabs physical mouse and moves 150 px away -> controller politely yields
@@ -363,22 +366,24 @@ def test_second_hand_open_palm_scrolls_the_wheel() -> None:
     assert after == before
 
 
-def test_two_fists_toggle_emergency_stop() -> None:
+def test_both_peace_toggles_emergency_stop() -> None:
     ctrl, _ptr = _two_hand_controller()
     ctrl.update(_hand_event(GestureType.POINT, 0.5, 0.5, t=1.0, pinch_ratio=0.90), now=1.0)
 
-    def both_fists(t: float):
+    def both_peace(t: float):
         return ctrl.update(
-            _hand_event(GestureType.FIST, 0.4, 0.5, t=t, pinch_ratio=0.30),
+            _hand_event(GestureType.PEACE, 0.4, 0.5, t=t, pinch_ratio=0.72),
             now=t,
-            second=_hand_event(GestureType.FIST, 0.6, 0.5, t=t, pinch_ratio=0.30),
+            second=_hand_event(GestureType.PEACE, 0.6, 0.5, t=t, pinch_ratio=0.72),
         )
 
-    both_fists(1.05)
-    engaged = both_fists(1.75)  # held past emergency_stop_hold_sec (0.6 s)
+    both_peace(1.05)
+    engaged = both_peace(1.75)  # held past emergency_stop_hold_sec (0.6 s)
     assert engaged.emergency_paused is True
     assert engaged.mode == PointerMode.PAUSED
     assert engaged.pending_action == "СТОП-КРАН"
+    # The combo must NOT fire a right click / double click on either hand
+    assert engaged.last_click is None
 
     # While engaged nothing moves or clicks, even with a pointing hand
     idle = ctrl.update(_hand_event(GestureType.POINT, 0.9, 0.9, t=2.0, pinch_ratio=0.90), now=2.0)
@@ -439,3 +444,55 @@ def test_two_hand_recognizer_splits_hands_and_keeps_state_separate() -> None:
     assert out.secondary is not None
     assert out.primary_hand is right
     assert out.secondary_hand is left
+
+
+def test_every_pose_has_an_action_on_both_hands() -> None:
+    """Full two-hand map: no pose is left without a defined action."""
+    ctrl, ptr = _two_hand_controller()
+    ctrl.update(_hand_event(GestureType.POINT, 0.45, 0.45, t=1.0, pinch_ratio=0.90), now=1.0)
+
+    # Leading hand: FIST -> vertical scroll, OPEN PALM -> horizontal scroll, PEACE -> RMB
+    ctrl.update(_hand_event(GestureType.FIST, 0.55, 0.60, t=1.10, pinch_ratio=0.30), now=1.10)
+    fist_scroll = ctrl.update(_hand_event(GestureType.FIST, 0.55, 0.38, t=1.20, pinch_ratio=0.30), now=1.20)
+    assert fist_scroll.mode == PointerMode.SCROLL
+    assert fist_scroll.pending_action.startswith("СКРОЛЛ ✊")
+
+    ctrl.update(_hand_event(GestureType.RECEIVE_PET, 0.30, 0.50, t=1.30, pinch_ratio=0.90), now=1.30)
+    palm_scroll = ctrl.update(_hand_event(GestureType.RECEIVE_PET, 0.62, 0.50, t=1.40, pinch_ratio=0.90), now=1.40)
+    assert palm_scroll.mode == PointerMode.SCROLL
+    assert palm_scroll.pending_action.startswith("СКРОЛЛ 🖐")
+
+    # Second hand: every pose is labelled
+    labels = {}
+    for gesture, expect in (
+        (GestureType.PINCH, "ПКМ"),
+        (GestureType.PEACE, "2×ЛКМ"),
+        (GestureType.FIST, "ЗАМОРОЗКА"),
+        (GestureType.RECEIVE_PET, "СКРОЛЛ"),
+        (GestureType.POINT, "ТОЧНО"),
+    ):
+        state = ctrl.update(
+            _hand_event(GestureType.POINT, 0.45, 0.45, t=2.0, pinch_ratio=0.90),
+            now=2.0,
+            second=_hand_event(gesture, 0.75, 0.50, t=2.0, pinch_ratio=0.72),
+        )
+        labels[gesture] = state.second_action
+        assert state.second_action.startswith(expect), (gesture, state.second_action)
+
+    # POINT of the second hand is precision mode: the cursor moves much less than usual
+    ptr.cursor_x, ptr.cursor_y = 960, 540
+    ctrl_fast, ptr_fast = _two_hand_controller()
+    ctrl_fast.update(_hand_event(GestureType.POINT, 0.40, 0.40, t=1.0, pinch_ratio=0.90), now=1.0)
+    fast = ctrl_fast.update(_hand_event(GestureType.POINT, 0.70, 0.70, t=1.20, pinch_ratio=0.90), now=1.20)
+
+    ctrl_precise, _ = _two_hand_controller()
+    ctrl_precise.update(_hand_event(GestureType.POINT, 0.40, 0.40, t=1.0, pinch_ratio=0.90), now=1.0)
+    precise = ctrl_precise.update(
+        _hand_event(GestureType.POINT, 0.70, 0.70, t=1.20, pinch_ratio=0.90),
+        now=1.20,
+        second=_hand_event(GestureType.POINT, 0.80, 0.50, t=1.20, pinch_ratio=0.90),
+    )
+    assert precise.second_action == "ТОЧНО"
+    fast_dx = abs(fast.target_x - 960)
+    precise_dx = abs(precise.target_x - 960)
+    assert precise_dx < fast_dx * 0.6
