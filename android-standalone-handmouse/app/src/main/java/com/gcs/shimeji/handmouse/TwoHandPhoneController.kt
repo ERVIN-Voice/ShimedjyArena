@@ -178,8 +178,9 @@ class TwoHandPhoneController(
         // Cursor movement (frozen during clutch, pinch intent and any click)
         val clutch = pointer.pose == HandPose.FIST
         val preClickLock = config.freezeOnPrePinch && pointer.pinchRatio < config.prePinchFreezeRatio
+        val pointerPinch = pointer.pose == HandPose.PINCH
         val secondaryPinch = secondary?.pose == HandPose.PINCH
-        val pinching = pointer.pose == HandPose.PINCH || secondaryPinch
+        val pinching = pointerPinch || secondaryPinch
 
         val (targetX, targetY) = mapToScreen(pointer.palmX, pointer.palmY)
         if (!cursorInitialized) {
@@ -187,7 +188,8 @@ class TwoHandPhoneController(
             cursorY = targetY
             cursorInitialized = true
         }
-        val frozen = clutch || preClickLock || pinching
+        // Cursor is frozen for aiming stability, but an active drag must follow the hand
+        val frozen = clutch || ((preClickLock || pinching) && !dragging)
         if (!frozen) {
             val dx = targetX - cursorX
             val dy = targetY - cursorY
@@ -204,8 +206,9 @@ class TwoHandPhoneController(
                 pinchHeldSec = 0f
                 tapped = false
                 dragging = false
-                pinchOriginX = cursorX
-                pinchOriginY = cursorY
+                // Aim origin is the *target*, so a hand sweep can start a drag even while the cursor is frozen
+                pinchOriginX = targetX
+                pinchOriginY = targetY
             } else {
                 pinchHeldSec += dt
             }
@@ -220,7 +223,13 @@ class TwoHandPhoneController(
                 command = PhoneCommand(PhoneCommandType.TAP, cursorX, cursorY)
             }
             if (tapped && !dragging) {
-                val moved = hypot(cursorX - pinchOriginX, cursorY - pinchOriginY)
+                // Only the leading hand may turn a pinch into a drag by moving;
+                // a second-hand pinch is a pure "second finger" click.
+                val moved = if (pointerPinch) {
+                    hypot(targetX - pinchOriginX, targetY - pinchOriginY)
+                } else {
+                    0f
+                }
                 if (pinchHeldSec >= config.dragHoldSec || moved > config.dragStartPx) {
                     dragging = true
                     startedDragNow = true
