@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">HandMouse Phone</string>
+    <string name="accessibility_service_label">HandMouse Phone — управление двумя руками</string>
+    <string name="accessibility_service_description">Управляет телефоном жестами рук перед камерой: курсор, тапы, перетаскивание, прокрутка и навигация. Работает офлайн, данные не покидают устройство.</string>
+</resources>

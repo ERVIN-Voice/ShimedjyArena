@@ -119,6 +119,21 @@ python -m server.hub --host 0.0.0.0 --port 8765 --qr
 
 ---
 
+## HandMouse Phone — управление телефоном двумя руками (Android APK)
+
+Отдельное приложение `android-standalone-handmouse/`: камера видит **две руки** и управляет самим телефоном.
+
+- **Чубрик не нужен**: плавающий пиксельный курсор поверх любых окон + реальные тапы, перетаскивание,
+  прокрутка и системная навигация через `AccessibilityService.dispatchGesture`.
+- **Ведущая рука** — курсор (`☝️` палец / `🖐` ладонь), `✊` — сцепление, `🤏` — клик и удержание → drag.
+- **Вторая рука** — `🤏` тап без дрожания, `✌️` Назад, `✊` Домой, `🖐` прокрутка.
+- **Обе руки** — `✌️✌️` обзор приложений, `✋✋` шторка уведомлений, `✊✊` стоп-кран.
+- Оффлайн: MediaPipe HandLandmarker (`num_hands = 2`) внутри APK, кадры не покидают устройство.
+- APK: релиз **`android-handmouse-latest`** → `https://github.com/ERVIN-Voice/ShimedjyArena/releases/download/android-handmouse-latest/HandMouse-Phone-Control.apk`
+  (собирается и тестируется в `.github/workflows/build-handmouse-android-apk.yml`).
+
+---
+
 ## Двухфазная передача персонажа (Handoff)
 
 1. Перетащите питомца к внешнему краю экрана (на Windows или Android) — или выберите отправку в меню.
