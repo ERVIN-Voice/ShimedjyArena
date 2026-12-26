@@ -272,4 +272,21 @@ class TwoHandPhoneControllerTest {
         assertTrue((sample?.landmarks?.first()?.x ?: 0f) > 0.6f)
         assertTrue(sample?.landmarks?.all { it.x in 0f..1f } == true)
     }
+
+    @Test
+    fun previewMappingPlacesLandmarksInsideCroppedPreview() {
+        // 240x320 portrait frame into a 1080x2400 view -> scale 7.5x, horizontal crop of 360px per side
+        val center = PreviewMapping.fillCenter(0.5f, 0.5f, 240, 320, 1080f, 2400f)
+        assertEquals(540f, center.first, 0.01f)
+        assertEquals(1200f, center.second, 0.01f)
+
+        val leftEdge = PreviewMapping.fillCenter(0f, 0.5f, 240, 320, 1080f, 2400f)
+        assertEquals(-360f, leftEdge.first, 0.01f)
+
+        val topEdge = PreviewMapping.fillCenter(0.5f, 0f, 240, 320, 1080f, 2400f)
+        assertEquals(0f, topEdge.second, 0.01f)
+
+        // Degenerate sizes must never produce NaN / crash
+        assertEquals(0.5f to 0.5f, PreviewMapping.fillCenter(0.5f, 0.5f, 0, 0, 100f, 100f))
+    }
 }

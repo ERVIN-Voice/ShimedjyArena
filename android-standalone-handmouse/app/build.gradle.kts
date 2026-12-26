@@ -11,8 +11,8 @@ android {
         applicationId = "com.gcs.shimeji.handmouse"
         minSdk = 26
         targetSdk = 34
-        versionCode = 5
-        versionName = "1.4.0"
+        versionCode = 6
+        versionName = "1.5.0"
 
         vectorDrawables {
             useSupportLibrary = true
@@ -93,6 +93,7 @@ dependencies {
     implementation("androidx.camera:camera-core:$cameraxVersion")
     implementation("androidx.camera:camera-camera2:$cameraxVersion")
     implementation("androidx.camera:camera-lifecycle:$cameraxVersion")
+    implementation("androidx.camera:camera-view:$cameraxVersion")
 
     // Offline on-device two-hand tracking (MediaPipe HandLandmarker, 21 pts, num_hands = 2)
     implementation("com.google.mediapipe:tasks-vision:0.10.14")
