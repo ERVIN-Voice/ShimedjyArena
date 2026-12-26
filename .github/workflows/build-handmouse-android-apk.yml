@@ -49,36 +49,79 @@ jobs:
         with:
           gradle-version: "8.7"
 
-      - name: Run HandMouse unit tests & build Debug APK
+      # A stable key keeps app updates installable over previous versions.
+      # It lives as a release asset (not in git) and is generated only once.
+      - name: Restore or create stable release keystore
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="android-handmouse-latest"
+          KEYSTORE="$PWD/handmouse-release.jks"
+          CREATED=false
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            if gh release download "$TAG" --pattern "handmouse-release.jks" --dir "$PWD"; then
+              echo "Restored stable release keystore from $TAG"
+              CREATED=false
+            fi
+          fi
+          if [ ! -f "$KEYSTORE" ]; then
+            echo "Generating a new stable release keystore"
+            keytool -genkeypair -v \
+              -keystore "$KEYSTORE" -alias handmouse \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass handmouse -keypass handmouse \
+              -dname "CN=HandMouse Phone, O=GCS Shimeji, C=KZ"
+            CREATED=true
+          fi
+          ls -lh "$KEYSTORE"
+          echo "HANDMOUSE_KEYSTORE=$KEYSTORE" >> "$GITHUB_ENV"
+          echo "HANDMOUSE_KEYSTORE_PASSWORD=handmouse" >> "$GITHUB_ENV"
+          echo "HANDMOUSE_KEY_ALIAS=handmouse" >> "$GITHUB_ENV"
+          echo "HANDMOUSE_KEY_PASSWORD=handmouse" >> "$GITHUB_ENV"
+          echo "HANDMOUSE_KEYSTORE_CREATED=$CREATED" >> "$GITHUB_ENV"
+
+      - name: Run HandMouse unit tests & build signed Release + Debug APK
         run: |
           set -o pipefail
-          if ! gradle testDebugUnitTest assembleDebug --stacktrace 2>&1 | tee gradle_build.log; then
+          if ! gradle testDebugUnitTest assembleRelease assembleDebug --stacktrace 2>&1 | tee gradle_build.log; then
             ERR_SUMMARY=$(grep -E "(e: |FAILED|AssertionError|Exception|FAILURE:)" gradle_build.log | tail -n 25 | tr '\n' ' ' | cut -c1-1200)
             echo "::error title=Gradle Build Error::$ERR_SUMMARY"
             exit 1
           fi
-          cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/HandMouse-Phone-Control.apk
+          mkdir -p app/build/outputs/apk/release
+          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/HandMouse-Phone-Control.apk 2>/dev/null || \
+            cp app/build/outputs/apk/release/app-release-unsigned.apk app/build/outputs/apk/release/HandMouse-Phone-Control.apk
+          ls -lh app/build/outputs/apk/release/HandMouse-Phone-Control.apk
+          # Prove the published APK is a real signed release build (not debug)
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)
+          "$APKSIGNER" verify --print-certs app/build/outputs/apk/release/HandMouse-Phone-Control.apk | head -n 6
 
       - name: Upload HandMouse-Phone-Control.apk artifact
         uses: actions/upload-artifact@v4
         with:
           name: HandMouse-Phone-Control-APK
-          path: android-standalone-handmouse/app/build/outputs/apk/debug/HandMouse-Phone-Control.apk
+          path: android-standalone-handmouse/app/build/outputs/apk/release/HandMouse-Phone-Control.apk
           if-no-files-found: error
 
-      - name: Publish direct-download APK to GitHub Release
+      - name: Publish signed APK (and first-run keystore) to GitHub Release
         if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          APK="app/build/outputs/apk/debug/HandMouse-Phone-Control.apk"
+          APK="app/build/outputs/apk/release/HandMouse-Phone-Control.apk"
           TAG="android-handmouse-latest"
+          NOTES="Android-приложение: камера видит две руки и управляет самим телефоном — плавающий курсор, тапы, перетаскивание, прокрутка, Назад/Домой/Обзор приложений/шторка. Всё офлайн (MediaPipe 21 точка, num_hands = 2), тапы инжектятся через AccessibilityService. Это подписанная release-сборка (не debug): HandMouse-Phone-Control.apk. Установка: разрешите установку из этого источника и при появлении предупреждения Play Protect нажмите «Всё равно установить» — APK не из Play Store, поэтому предупреждение показывается для любого стороннего приложения."
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$APK" --clobber
+            gh release edit "$TAG" --notes "$NOTES"
           else
             gh release create "$TAG" "$APK" \
               --target "$GITHUB_SHA" \
               --prerelease \
               --title "HandMouse Phone — управление телефоном двумя руками через камеру (Android APK)" \
-              --notes "Android-приложение: камера видит две руки и управляет самим телефоном — плавающий курсор, тапы, перетаскивание, прокрутка, Назад/Домой/Обзор приложений/шторка. Всё офлайн (MediaPipe 21 точка, num_hands = 2), тапы инжектятся через AccessibilityService. Установите HandMouse-Phone-Control.apk и включите службу доступности."
+              --notes "$NOTES"
+          fi
+          if [ "${HANDMOUSE_KEYSTORE_CREATED:-false}" = "true" ] && [ -f "handmouse-release.jks" ]; then
+            gh release upload "$TAG" handmouse-release.jks --clobber
           fi

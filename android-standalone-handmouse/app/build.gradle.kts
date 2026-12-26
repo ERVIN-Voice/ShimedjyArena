@@ -11,11 +11,25 @@ android {
         applicationId = "com.gcs.shimeji.handmouse"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
 
         vectorDrawables {
             useSupportLibrary = true
+        }
+    }
+
+    signingConfigs {
+        // A stable release key is restored from the GitHub Release by CI; without it
+        // the release build falls back to the debug key so local builds still work.
+        create("release") {
+            val keystorePath = System.getenv("HANDMOUSE_KEYSTORE") ?: ""
+            if (keystorePath.isNotEmpty() && File(keystorePath).exists()) {
+                storeFile = File(keystorePath)
+                storePassword = System.getenv("HANDMOUSE_KEYSTORE_PASSWORD") ?: "handmouse"
+                keyAlias = System.getenv("HANDMOUSE_KEY_ALIAS") ?: "handmouse"
+                keyPassword = System.getenv("HANDMOUSE_KEY_PASSWORD") ?: "handmouse"
+            }
         }
     }
 
@@ -26,6 +40,12 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+            // Real signed release build (not debuggable) is what gets published to the release
+            signingConfig = if (signingConfigs.getByName("release").storeFile != null) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
     }
 
