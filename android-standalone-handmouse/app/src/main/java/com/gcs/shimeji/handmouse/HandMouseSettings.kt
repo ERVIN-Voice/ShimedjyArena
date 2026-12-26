@@ -15,6 +15,7 @@ data class HandMouseSettings(
     val showHud: Boolean = true,
     val useFrontCamera: Boolean = true,
     val freezeOnPrePinch: Boolean = true,
+    val fastResponse: Boolean = true,
 ) {
     fun toConfig(screenWidth: Float, screenHeight: Float): PhoneControlConfig = PhoneControlConfig(
         screenWidth = screenWidth,
@@ -24,6 +25,8 @@ data class HandMouseSettings(
         dragHoldSec = dragHoldSec.coerceIn(0.15f, 0.9f),
         scrollSensitivity = scrollSensitivity.coerceIn(6f, 60f),
         freezeOnPrePinch = freezeOnPrePinch,
+        smoothingAlpha = if (fastResponse) 0.55f else 0.30f,
+        predictiveLookAheadSec = if (fastResponse) 0.035f else 0.012f,
     )
 }
 
@@ -81,6 +84,7 @@ class HandMousePreferences(context: Context) {
         showHud = prefs.getBoolean(KEY_SHOW_HUD, true),
         useFrontCamera = prefs.getBoolean(KEY_FRONT_CAMERA, true),
         freezeOnPrePinch = prefs.getBoolean(KEY_FREEZE, true),
+        fastResponse = prefs.getBoolean(KEY_FAST_RESPONSE, true),
     )
 
     fun save(settings: HandMouseSettings) {
@@ -93,6 +97,7 @@ class HandMousePreferences(context: Context) {
             .putBoolean(KEY_SHOW_HUD, settings.showHud)
             .putBoolean(KEY_FRONT_CAMERA, settings.useFrontCamera)
             .putBoolean(KEY_FREEZE, settings.freezeOnPrePinch)
+            .putBoolean(KEY_FAST_RESPONSE, settings.fastResponse)
             .apply()
     }
 
@@ -106,5 +111,6 @@ class HandMousePreferences(context: Context) {
         private const val KEY_SHOW_HUD = "show_hud"
         private const val KEY_FRONT_CAMERA = "front_camera"
         private const val KEY_FREEZE = "freeze_pre_pinch"
+        private const val KEY_FAST_RESPONSE = "fast_response"
     }
 }

@@ -243,6 +243,11 @@ private fun MainScreen(
                 checked = settings.showHud,
                 onChange = { onSettingsChange(settings.copy(showHud = it)) },
             )
+            SwitchRow(
+                label = "⚡ Быстрый отклик (30 FPS + предсказание курсора)",
+                checked = settings.fastResponse,
+                onChange = { onSettingsChange(settings.copy(fastResponse = it)) },
+            )
         }
 
         SectionCard(title = "Две руки — схема управления") {
@@ -261,6 +266,10 @@ private fun MainScreen(
         SectionCard(title = "Как включить") {
             GuideLine("1", "Разрешите камеру и «Поверх других приложений».")
             GuideLine("2", "Откройте «Служба доступности» и включите HandMouse Phone — без неё нельзя нажимать в других приложениях.")
+            GuideLine(
+                "⚠ Если «Настройки с ограниченным доступом»",
+                "Приложение → ⋮ (три точки справа сверху) → «Разрешить ограниченные настройки» → вернитесь и включите службу. Это защита Android для APK не из Play Store.",
+            )
             GuideLine("3", "Нажмите «Запустить управление камерой» и поставьте телефон перед собой (лучше на подставке).")
             GuideLine("4", "Сверните приложение: курсор остаётся поверх любых окон, остановить можно из шторки уведомлений.")
         }

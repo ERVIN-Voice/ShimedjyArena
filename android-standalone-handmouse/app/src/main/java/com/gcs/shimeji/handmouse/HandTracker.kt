@@ -49,11 +49,20 @@ class HandTracker(
     @Volatile
     private var mirrorX: Boolean = true
 
-    fun start(frontCamera: Boolean, mirrorLandmarks: Boolean) {
-        if (isRunning.get() && useFrontCamera == frontCamera && mirrorX == mirrorLandmarks) return
+    @Volatile
+    private var frameIntervalMs: Long = 33L
+
+    fun start(frontCamera: Boolean, mirrorLandmarks: Boolean, targetFps: Float = 30f) {
+        val interval = (1000f / targetFps.coerceIn(12f, 45f)).toLong().coerceIn(22L, 90L)
+        if (isRunning.get() && useFrontCamera == frontCamera && mirrorX == mirrorLandmarks &&
+            frameIntervalMs == interval
+        ) {
+            return
+        }
         stop()
         useFrontCamera = frontCamera
         mirrorX = mirrorLandmarks
+        frameIntervalMs = interval
         leftFilter.reset()
         rightFilter.reset()
 
@@ -149,7 +158,7 @@ class HandTracker(
         provider.unbindAll()
         provider.bindToLifecycle(lifecycleOwner, selector, imageAnalysis)
         val camName = if (useFrontCamera) "Фронтальная" else "Основная"
-        onStatus("Две руки · AI 21 точка ($camName)")
+        onStatus("Две руки · AI 21 точка ($camName · ${1000L / frameIntervalMs.coerceAtLeast(1L)} FPS)")
     }
 
     private fun analyzeImage(imageProxy: ImageProxy) {
@@ -157,8 +166,8 @@ class HandTracker(
             if (!isRunning.get()) return
             val landmarker = handLandmarker ?: return
             val now = SystemClock.uptimeMillis()
-            // ~18 FPS is enough for smooth cursor control and keeps the battery / thermals sane
-            if (now - lastFrameMs.get() < 55L) return
+            // 18 FPS in "smooth" mode, up to 30 FPS in "fast response" mode
+            if (now - lastFrameMs.get() < frameIntervalMs) return
             lastFrameMs.set(now)
 
             val rawBitmap = imageProxy.toBitmap()

@@ -139,10 +139,10 @@ class HandMouseAccessibilityService : AccessibilityService() {
 
     companion object {
         private const val TAG = "HandMouseA11y"
-        private const val TAP_DURATION_MS = 60L
-        private const val CONTINUATION_MS = 55L
+        private const val TAP_DURATION_MS = 45L
+        private const val CONTINUATION_MS = 40L
         private const val END_MS = 16L
-        private const val SCROLL_DURATION_MS = 90L
+        private const val SCROLL_DURATION_MS = 60L
         private const val PIXELS_PER_NOTCH = 90f
 
         @Volatile

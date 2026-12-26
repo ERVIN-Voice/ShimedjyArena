@@ -91,6 +91,8 @@ object HandGeometry {
 class HandSideFilter(
     private val holdFrames: Int = 2,
     private val smoothAlpha: Float = 0.45f,
+    /** Poses that must react on the very first frame (no debounce) to cut click latency. */
+    private val instantPoses: Set<HandPose> = setOf(HandPose.PINCH),
 ) {
     private var smoothX: Float? = null
     private var smoothY: Float? = null
@@ -127,7 +129,11 @@ class HandSideFilter(
             candidate = reading.pose
             candidateCount = 1
         }
-        if (candidateCount >= holdFrames) stable = candidate
+        stable = when {
+            candidate in instantPoses -> candidate
+            candidateCount >= holdFrames -> candidate
+            else -> stable
+        }
 
         return HandSample(
             pose = stable,

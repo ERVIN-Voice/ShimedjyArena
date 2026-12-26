@@ -115,6 +115,7 @@ class HandMouseOverlayService : LifecycleService() {
         tracker.start(
             frontCamera = settings.useFrontCamera,
             mirrorLandmarks = settings.mirrorX && settings.useFrontCamera,
+            targetFps = if (settings.fastResponse) 30f else 18f,
         )
     }
 

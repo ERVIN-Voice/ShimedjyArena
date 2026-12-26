@@ -37,6 +37,10 @@ data class PhoneControlConfig(
     val sensitivity: Float = 1.35f,
     val smoothingAlpha: Float = 0.34f,
     val deadzonePx: Float = 3.5f,
+    /** Lead the cursor by this many seconds of hand velocity (cuts perceived lag). */
+    val predictiveLookAheadSec: Float = 0.03f,
+    /** Multiply smoothing when the hand moves fast, so the pointer keeps up with sweeps. */
+    val adaptiveSmoothingBoost: Float = 1.8f,
     // Anti-misclick: freeze the cursor the moment fingers start converging
     val freezeOnPrePinch: Boolean = true,
     val prePinchFreezeRatio: Float = 0.56f,
@@ -95,6 +99,10 @@ class TwoHandPhoneController(
     private var lastScrollY: Float? = null
     private var scrollAccum: Float = 0f
 
+    private var prevAimTargetX: Float? = null
+    private var prevAimTargetY: Float? = null
+    private var prevAimTargetMs: Long = 0L
+
     private val lastCommandAtMs = HashMap<PhoneCommandType, Long>()
 
     fun reset() {
@@ -106,6 +114,9 @@ class TwoHandPhoneController(
         paused = false
         lastScrollY = null
         scrollAccum = 0f
+        prevAimTargetX = null
+        prevAimTargetY = null
+        prevAimTargetMs = 0L
         lastCommandAtMs.clear()
     }
 
@@ -182,7 +193,24 @@ class TwoHandPhoneController(
         val secondaryPinch = secondary?.pose == HandPose.PINCH
         val pinching = pointerPinch || secondaryPinch
 
-        val (targetX, targetY) = mapToScreen(pointer.palmX, pointer.palmY)
+        val (rawTargetX, rawTargetY) = mapToScreen(pointer.palmX, pointer.palmY)
+        // Velocity prediction: aim slightly ahead of the hand to hide camera + filter latency
+        val lookAhead = config.predictiveLookAheadSec.coerceIn(0f, 0.12f)
+        var targetX = rawTargetX
+        var targetY = rawTargetY
+        val previousTargetX = prevAimTargetX
+        val previousTargetY = prevAimTargetY
+        if (lookAhead > 0f && previousTargetX != null && previousTargetY != null && pair.timestampMs > prevAimTargetMs) {
+            val dtSec = ((pair.timestampMs - prevAimTargetMs) / 1000f).coerceIn(0.01f, 0.2f)
+            val vxPx = (rawTargetX - previousTargetX) / dtSec
+            val vyPx = (rawTargetY - previousTargetY) / dtSec
+            targetX = (rawTargetX + vxPx * lookAhead).coerceIn(0f, config.screenWidth - 1f)
+            targetY = (rawTargetY + vyPx * lookAhead).coerceIn(0f, config.screenHeight - 1f)
+        }
+        prevAimTargetX = rawTargetX
+        prevAimTargetY = rawTargetY
+        prevAimTargetMs = pair.timestampMs
+
         if (!cursorInitialized) {
             cursorX = targetX
             cursorY = targetY
@@ -193,8 +221,14 @@ class TwoHandPhoneController(
         if (!frozen) {
             val dx = targetX - cursorX
             val dy = targetY - cursorY
-            if (abs(dx) > config.deadzonePx) cursorX += dx * config.smoothingAlpha
-            if (abs(dy) > config.deadzonePx) cursorY += dy * config.smoothingAlpha
+            val fastSweep = abs(dx) > config.deadzonePx * 12f || abs(dy) > config.deadzonePx * 12f
+            val alpha = if (fastSweep) {
+                (config.smoothingAlpha * config.adaptiveSmoothingBoost).coerceIn(0.05f, 1f)
+            } else {
+                config.smoothingAlpha.coerceIn(0.05f, 1f)
+            }
+            if (abs(dx) > config.deadzonePx) cursorX += dx * alpha
+            if (abs(dy) > config.deadzonePx) cursorY += dy * alpha
             cursorX = cursorX.coerceIn(0f, config.screenWidth - 1f)
             cursorY = cursorY.coerceIn(0f, config.screenHeight - 1f)
         }
