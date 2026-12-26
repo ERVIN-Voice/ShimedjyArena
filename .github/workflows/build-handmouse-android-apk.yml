@@ -27,6 +27,7 @@ jobs:
 
       - name: Download offline MediaPipe HandLandmarker model into APK assets
         run: |
+          mkdir -p app/src/main/assets
           MODEL="app/src/main/assets/hand_landmarker.task"
           curl -fSL \
             "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/latest/hand_landmarker.task" \
