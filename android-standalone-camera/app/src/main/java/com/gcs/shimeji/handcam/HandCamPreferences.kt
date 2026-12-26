@@ -15,7 +15,6 @@ data class HandCamSettings(
     val cameraControlEnabled: Boolean = true,
     val useFrontCamera: Boolean = true,
     val showGestureBadge: Boolean = true,
-    val twoHandModeEnabled: Boolean = true,
     val pcSyncEnabled: Boolean = false,
     val pcHubUrl: String = "",
 )
@@ -96,7 +95,6 @@ class HandCamPreferences(context: Context) {
             cameraControlEnabled = prefs.getBoolean(KEY_CAMERA_ENABLED, true),
             useFrontCamera = prefs.getBoolean(KEY_FRONT_CAMERA, true),
             showGestureBadge = prefs.getBoolean(KEY_GESTURE_BADGE, true),
-            twoHandModeEnabled = prefs.getBoolean(KEY_TWO_HAND_MODE, true),
             pcSyncEnabled = prefs.getBoolean(KEY_PC_SYNC_ENABLED, false),
             pcHubUrl = prefs.getString(KEY_PC_HUB_URL, "") ?: "",
         )
@@ -112,7 +110,6 @@ class HandCamPreferences(context: Context) {
             .putBoolean(KEY_CAMERA_ENABLED, settings.cameraControlEnabled)
             .putBoolean(KEY_FRONT_CAMERA, settings.useFrontCamera)
             .putBoolean(KEY_GESTURE_BADGE, settings.showGestureBadge)
-            .putBoolean(KEY_TWO_HAND_MODE, settings.twoHandModeEnabled)
             .putBoolean(KEY_PC_SYNC_ENABLED, settings.pcSyncEnabled)
             .putString(KEY_PC_HUB_URL, settings.pcHubUrl.trim())
             .apply()
@@ -129,7 +126,6 @@ class HandCamPreferences(context: Context) {
         private const val KEY_CAMERA_ENABLED = "camera_enabled"
         private const val KEY_FRONT_CAMERA = "front_camera"
         private const val KEY_GESTURE_BADGE = "gesture_badge"
-        private const val KEY_TWO_HAND_MODE = "two_hand_mode"
         private const val KEY_PC_SYNC_ENABLED = "pc_sync_enabled"
         private const val KEY_PC_HUB_URL = "pc_hub_url"
     }

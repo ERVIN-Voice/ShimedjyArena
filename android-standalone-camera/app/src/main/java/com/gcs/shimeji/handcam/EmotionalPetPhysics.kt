@@ -95,14 +95,6 @@ class EmotionalPetPhysics(
     private var palmActionCooldown: Float = 0f
     private var peaceCooldown: Float = 0f
 
-    // Two-hand runtime state
-    var isTwoHandCarrying: Boolean = false
-        private set
-    var twoHandStretch: Float = 1f
-        private set
-    var activeTwoHandAction: TwoHandAction = TwoHandAction.NONE
-        private set
-
     // Emotion timers & annoyance counter (repeated slams make pet adorably ANGRY!)
     private var emotionTimer: Float = 0f
     private var annoyanceScore: Float = 0f
@@ -371,112 +363,6 @@ class EmotionalPetPhysics(
 
             HandGesture.NONE -> Unit
         }
-    }
-
-    /**
-     * Apply a two-hand camera frame (see [TwoHandGestureEngine]).
-     *
-     * Degrades gracefully: when the second hand leaves the frame the classic
-     * single-hand gesture path takes over immediately, so nothing regresses.
-     */
-    fun applyTwoHandGesture(frame: TwoHandFrame, dt: Float) {
-        activeTwoHandAction = frame.action
-
-        if (!frame.isTwoHanded) {
-            releaseTwoHandCarry()
-            frame.toSingleHandFrame()?.let { applyHandGesture(it, dt) }
-            return
-        }
-
-        when (frame.action) {
-            TwoHandAction.CARRY -> applyTwoHandCarry(frame, dt)
-
-            TwoHandAction.HUG -> {
-                releaseTwoHandCarry()
-                handPointTargetX = null
-                fistHoldSec = 0f
-                // Pet is gently magnetized to the middle between both palms
-                val (targetX, targetY) = mapHandToScreen(frame.centerX, frame.centerY)
-                if (mood != PetMood.DRAGGED && mood != PetMood.TUMBLING) {
-                    val pull = (dt * 3.6f).coerceIn(0.02f, 0.18f)
-                    x += (targetX - x) * pull
-                    y += (targetY - y) * pull
-                    clampToBounds()
-                }
-                if (frame.actionJustTriggered) {
-                    petWithLove()
-                    showComic("Обнимашки! 🫶", 1.3f)
-                }
-            }
-
-            TwoHandAction.CELEBRATE -> {
-                releaseTwoHandCarry()
-                handPointTargetX = null
-                fistHoldSec = 0f
-                if (frame.actionJustTriggered && mood != PetMood.DRAGGED && mood != PetMood.TUMBLING) {
-                    annoyanceScore = 0f
-                    mood = PetMood.JUMP
-                    animationName = "jump"
-                    vy = -660f
-                    vx = (if (facingRight) 1f else -1f) * 130f
-                    scaleX = 0.76f
-                    scaleY = 1.3f
-                    setEmotion(PetEmotion.LOVE, 3.4f, "Ура! 🙌♥")
-                }
-            }
-
-            TwoHandAction.LULLABY -> {
-                releaseTwoHandCarry()
-                handPointTargetX = null
-                fistHoldSec = 0f
-                if (frame.actionJustTriggered) putToSleep()
-            }
-
-            TwoHandAction.NONE -> {
-                // Asymmetric pair (e.g. pinch + palm): keep classic one-hand control alive
-                releaseTwoHandCarry()
-                frame.toSingleHandFrame()?.let { applyHandGesture(it, dt) }
-            }
-        }
-    }
-
-    /** Hold the pet between both palms; spreading hands squashes/stretches the sprite. */
-    private fun applyTwoHandCarry(frame: TwoHandFrame, dt: Float) {
-        fistHoldSec = 0f
-        handPointTargetX = null
-        pinchMissFrames = 0
-        isHandGrabbing = false
-        palmActionCooldown = maxOf(palmActionCooldown, 0.3f)
-        peaceCooldown = maxOf(peaceCooldown, 0.3f)
-
-        val (targetX, targetY) = mapHandToScreen(frame.centerX, frame.centerY)
-        if (!isTwoHandCarrying) {
-            isTwoHandCarrying = true
-            startDrag(targetX, targetY)
-            setEmotion(PetEmotion.EXCITED, 2.4f, "Двумя руками! 🤝")
-        }
-        val follow = (dt * 16f).coerceIn(0.18f, 0.65f)
-        updateDrag((targetX - x) * follow, (targetY - y) * follow, dt.coerceAtLeast(0.016f))
-        // Cap velocity so grabbing with two hands never launches the pet into orbit
-        vx = vx.coerceIn(-1000f, 1000f)
-        vy = vy.coerceIn(-1000f, 1000f)
-
-        twoHandStretch = frame.spanRatio.coerceIn(0.72f, 1.45f)
-        scaleX = twoHandStretch
-        scaleY = (2f - twoHandStretch).coerceIn(0.6f, 1.35f)
-    }
-
-    private fun releaseTwoHandCarry() {
-        if (!isTwoHandCarrying) {
-            twoHandStretch = 1f
-            return
-        }
-        isTwoHandCarrying = false
-        twoHandStretch = 1f
-        // Damped release: a two-hand let-go should not fling the pet into a PC handoff
-        vx *= 0.4f
-        vy *= 0.4f
-        endDrag()
     }
 
     fun protocolState(): String = when (mood) {
