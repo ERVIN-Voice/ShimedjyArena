@@ -38,6 +38,7 @@ class EmotionalPetOverlayView(
 
     var showGestureBadge: Boolean = true
     var activeGesture: HandGesture = HandGesture.NONE
+    var activeTwoHandAction: TwoHandAction = TwoHandAction.NONE
 
     private val spritePaint = Paint().apply {
         isFilterBitmap = false
@@ -169,6 +170,15 @@ class EmotionalPetOverlayView(
         val caption = physics.comicText
         if (!caption.isNullOrEmpty()) {
             drawComicTag(canvas, cx, (cy - petSize * 0.62f).coerceAtLeast(24f), caption, emotionBorderColor())
+        } else if (showGestureBadge && activeTwoHandAction != TwoHandAction.NONE) {
+            // Two-hand actions win the badge slot: they are rarer and more meaningful
+            drawComicTag(
+                canvas,
+                cx,
+                (cy - petSize * 0.60f).coerceAtLeast(24f),
+                activeTwoHandAction.badge,
+                Color.rgb(255, 178, 92),
+            )
         } else if (showGestureBadge && activeGesture != HandGesture.NONE) {
             val shortTag = when (activeGesture) {
                 HandGesture.PINCH -> "🤏"

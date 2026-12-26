@@ -49,6 +49,7 @@ class ShimejiHandCamService : LifecycleService(), SensorEventListener, Choreogra
 
     private var cameraTracker: CameraHandTracker? = null
     private val latestHandFrame = AtomicReference<HandGestureFrame?>(null)
+    private val latestTwoHandFrame = AtomicReference<TwoHandFrame?>(null)
 
     // Unified PC Hub Sync + Handoff overlay state
     private var hubClient: HubSyncClient? = null
@@ -134,10 +135,17 @@ class ShimejiHandCamService : LifecycleService(), SensorEventListener, Choreogra
             lifecycleOwner = this,
             onGestureFrame = { frame ->
                 latestHandFrame.set(frame)
-                HandCamRuntimeState.setGestureLabel(frame.gesture.russianLabel)
+                // In two-hand mode the richer label comes from onTwoHandFrame below
+                if (!settings.twoHandModeEnabled) {
+                    HandCamRuntimeState.setGestureLabel(frame.gesture.russianLabel)
+                }
             },
             onStatusChanged = { status ->
                 HandCamRuntimeState.setCameraStatus(status)
+            },
+            onTwoHandFrame = { frame ->
+                latestTwoHandFrame.set(frame)
+                HandCamRuntimeState.setGestureLabel(twoHandLabel(frame))
             },
         )
 
@@ -227,6 +235,7 @@ class ShimejiHandCamService : LifecycleService(), SensorEventListener, Choreogra
         HandCamRuntimeState.setRunning(false)
         HandCamRuntimeState.setCameraStatus("Остановлена")
         HandCamRuntimeState.setGestureLabel("Рука не в кадре")
+        latestTwoHandFrame.set(null)
         HandCamRuntimeState.setHubState(false, "Остановлена")
         HandCamRuntimeState.setHasPcPeer(false)
         stopFrameLoop()
@@ -486,6 +495,12 @@ class ShimejiHandCamService : LifecycleService(), SensorEventListener, Choreogra
         }
     }
 
+    private fun twoHandLabel(frame: TwoHandFrame): String = when {
+        frame.action != TwoHandAction.NONE -> frame.action.russianLabel
+        frame.handsDetected >= 2 -> "🤝 2 руки в кадре"
+        else -> (frame.dominantHand()?.gesture ?: HandGesture.NONE).russianLabel
+    }
+
     private fun hasCameraPermission(): Boolean {
         return ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) ==
             PackageManager.PERMISSION_GRANTED
@@ -495,7 +510,9 @@ class ShimejiHandCamService : LifecycleService(), SensorEventListener, Choreogra
         if (!settings.cameraControlEnabled) {
             cameraTracker?.stop()
             latestHandFrame.set(null)
+            latestTwoHandFrame.set(null)
             petView.activeGesture = HandGesture.NONE
+            petView.activeTwoHandAction = TwoHandAction.NONE
             HandCamRuntimeState.setCameraStatus("Выключена в настройках")
             HandCamRuntimeState.setGestureLabel("Камера выкл.")
             return
@@ -546,12 +563,19 @@ class ShimejiHandCamService : LifecycleService(), SensorEventListener, Choreogra
 
         if (isLocalOwner && !isHandoffPendingOutgoing) {
             if (settings.cameraControlEnabled) {
+                val twoHandFrame = latestTwoHandFrame.get()
                 val handFrame = latestHandFrame.get()
-                if (handFrame != null) {
+                if (settings.twoHandModeEnabled && twoHandFrame != null) {
+                    petView.activeTwoHandAction = twoHandFrame.action
+                    petView.activeGesture = twoHandFrame.dominantHand()?.gesture ?: HandGesture.NONE
+                    physics.applyTwoHandGesture(twoHandFrame, dt)
+                } else if (handFrame != null) {
+                    petView.activeTwoHandAction = TwoHandAction.NONE
                     petView.activeGesture = handFrame.gesture
                     physics.applyHandGesture(handFrame, dt)
                 } else {
                     petView.activeGesture = HandGesture.NONE
+                    petView.activeTwoHandAction = TwoHandAction.NONE
                 }
             }
 

@@ -1,8 +1,10 @@
 package com.gcs.shimeji.handcam
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.abs
 import kotlin.random.Random
 
 class HandCamTests {
@@ -299,5 +301,198 @@ class HandCamTests {
         physics.endDrag()
         assertEquals(1, triggered.size)
         assertEquals("right", triggered[0].first)
+    }
+
+    // ------------------------------------------------------------------
+    // Two-hand (dual-hand) camera control
+    // ------------------------------------------------------------------
+
+    private fun hand(
+        role: HandRole,
+        gesture: HandGesture,
+        x: Float,
+        y: Float = 0.55f,
+    ): TrackedHand = TrackedHand(role = role, gesture = gesture, palmX = x, palmY = y)
+
+    private fun feedPair(
+        engine: TwoHandGestureEngine,
+        leftGesture: HandGesture,
+        rightGesture: HandGesture,
+        frames: Int,
+        startMs: Long,
+        leftX: Float = 0.35f,
+        rightX: Float = 0.65f,
+    ): List<TwoHandFrame> {
+        var t = startMs
+        val out = ArrayList<TwoHandFrame>(frames)
+        repeat(frames) {
+            t += 66L
+            out += engine.process(
+                listOf(
+                    hand(HandRole.LEFT, leftGesture, leftX),
+                    hand(HandRole.RIGHT, rightGesture, rightX),
+                ),
+                t,
+            )
+        }
+        return out
+    }
+
+    @Test
+    fun twoHandPairMappingCoversAllSupportedCombos() {
+        assertEquals(TwoHandAction.CARRY, TwoHandGestureEngine.pairAction(HandGesture.PINCH, HandGesture.PINCH))
+        assertEquals(TwoHandAction.HUG, TwoHandGestureEngine.pairAction(HandGesture.OPEN_PALM, HandGesture.OPEN_PALM))
+        assertEquals(TwoHandAction.CELEBRATE, TwoHandGestureEngine.pairAction(HandGesture.PEACE, HandGesture.PEACE))
+        assertEquals(TwoHandAction.LULLABY, TwoHandGestureEngine.pairAction(HandGesture.FIST, HandGesture.FIST))
+        // Asymmetric pairs must NOT steal the classic one-hand behavior
+        assertEquals(TwoHandAction.NONE, TwoHandGestureEngine.pairAction(HandGesture.PINCH, HandGesture.OPEN_PALM))
+        assertEquals(TwoHandAction.NONE, TwoHandGestureEngine.pairAction(HandGesture.POINT, HandGesture.PINCH))
+        assertEquals(TwoHandAction.NONE, TwoHandGestureEngine.pairAction(HandGesture.NONE, HandGesture.PINCH))
+    }
+
+    @Test
+    fun twoHandPinchCarriesPetToMidpointAndSpreadingHandsStretchesIt() {
+        val physics = EmotionalPetPhysics(1080f, 1920f, 96f, Random(7))
+        val engine = TwoHandGestureEngine()
+        var t = 0L
+
+        var carry = TwoHandFrame()
+        repeat(6) {
+            t += 66L
+            carry = engine.process(
+                listOf(
+                    hand(HandRole.LEFT, HandGesture.PINCH, 0.45f),
+                    hand(HandRole.RIGHT, HandGesture.PINCH, 0.85f),
+                ),
+                t,
+            )
+        }
+        assertEquals(TwoHandAction.CARRY, carry.action)
+        assertEquals(2, carry.handsDetected)
+        assertTrue(carry.centerX > 0.6f)
+
+        repeat(30) { physics.applyTwoHandGesture(carry, 0.066f) }
+        assertTrue(physics.isTwoHandCarrying)
+        assertEquals(PetMood.DRAGGED, physics.mood)
+        val (targetX, _) = physics.mapHandToScreen(carry.centerX, carry.centerY)
+        assertTrue("pet should follow both palms, dx=${abs(physics.x - targetX)}", abs(physics.x - targetX) < 90f)
+
+        // Spread both hands apart -> calibrated span ratio stretches the sprite
+        var wide = carry
+        repeat(10) {
+            t += 66L
+            wide = engine.process(
+                listOf(
+                    hand(HandRole.LEFT, HandGesture.PINCH, 0.15f),
+                    hand(HandRole.RIGHT, HandGesture.PINCH, 0.85f),
+                ),
+                t,
+            )
+        }
+        physics.applyTwoHandGesture(wide, 0.066f)
+        assertTrue("spanRatio=${wide.spanRatio}", wide.spanRatio > 1.05f)
+        assertTrue("stretch=${physics.twoHandStretch}", physics.twoHandStretch > 1.02f)
+        assertTrue("scaleX=${physics.scaleX}", physics.scaleX > 1.02f)
+
+        // Both hands leave -> carry is released, pet is not stuck in DRAGGED
+        val released = engine.process(emptyList(), t + 66L)
+        physics.applyTwoHandGesture(released, 0.066f)
+        assertFalse(physics.isTwoHandCarrying)
+        assertEquals(1f, physics.twoHandStretch, 0.001f)
+        assertEquals(TwoHandAction.NONE, physics.activeTwoHandAction)
+    }
+
+    @Test
+    fun twoPalmHugFiresOnceAndPutsPetInLove() {
+        val physics = EmotionalPetPhysics(1080f, 1920f, 96f, Random(11))
+        val engine = TwoHandGestureEngine(triggerCooldownMs = 900L)
+
+        val frames = feedPair(engine, HandGesture.OPEN_PALM, HandGesture.OPEN_PALM, frames = 8, startMs = 0L)
+        val triggered = frames.filter { it.actionJustTriggered }
+        assertEquals(1, triggered.size)
+        assertEquals(TwoHandAction.HUG, triggered.first().action)
+
+        frames.forEach { physics.applyTwoHandGesture(it, 0.066f) }
+        assertEquals(TwoHandAction.HUG, physics.activeTwoHandAction)
+        assertEquals(PetEmotion.LOVE, physics.emotion)
+        assertTrue(physics.comicText != null)
+    }
+
+    @Test
+    fun twoHandPeaceCelebratesAndTwoFistsSingLullaby() {
+        val physics = EmotionalPetPhysics(1080f, 1920f, 96f, Random(3))
+        val engine = TwoHandGestureEngine()
+        var t = 0L
+
+        val peaceFrames = ArrayList<TwoHandFrame>()
+        repeat(6) {
+            t += 66L
+            peaceFrames += engine.process(
+                listOf(
+                    hand(HandRole.LEFT, HandGesture.PEACE, 0.30f),
+                    hand(HandRole.RIGHT, HandGesture.PEACE, 0.70f),
+                ),
+                t,
+            )
+        }
+        val celebrate = peaceFrames.first { it.actionJustTriggered }
+        assertEquals(TwoHandAction.CELEBRATE, celebrate.action)
+        physics.applyTwoHandGesture(celebrate, 0.066f)
+        assertEquals(PetMood.JUMP, physics.mood)
+        assertEquals(PetEmotion.LOVE, physics.emotion)
+
+        val fistFrames = ArrayList<TwoHandFrame>()
+        repeat(6) {
+            t += 66L
+            fistFrames += engine.process(
+                listOf(
+                    hand(HandRole.LEFT, HandGesture.FIST, 0.30f),
+                    hand(HandRole.RIGHT, HandGesture.FIST, 0.70f),
+                ),
+                t,
+            )
+        }
+        val lullaby = fistFrames.first { it.actionJustTriggered }
+        assertEquals(TwoHandAction.LULLABY, lullaby.action)
+        physics.applyTwoHandGesture(lullaby, 0.066f)
+        assertEquals(PetMood.SLEEP, physics.mood)
+        assertEquals(PetEmotion.SLEEPY, physics.emotion)
+    }
+
+    @Test
+    fun singleHandKeepsClassicGestureControlInsideTwoHandMode() {
+        val physics = EmotionalPetPhysics(1080f, 1920f, 96f, Random(5))
+        val engine = TwoHandGestureEngine()
+        var t = 0L
+
+        var frame = TwoHandFrame()
+        repeat(6) {
+            t += 66L
+            frame = engine.process(listOf(hand(HandRole.RIGHT, HandGesture.PINCH, 0.70f)), t)
+        }
+        assertEquals(1, frame.handsDetected)
+        assertEquals(TwoHandAction.NONE, frame.action)
+        assertEquals(HandRole.RIGHT, frame.dominantHand()?.role)
+
+        repeat(6) { physics.applyTwoHandGesture(frame, 0.066f) }
+        assertTrue(physics.isHandGrabbing)
+        assertEquals(PetMood.DRAGGED, physics.mood)
+        assertFalse(physics.isTwoHandCarrying)
+    }
+
+    @Test
+    fun asymmetricPairFallsBackToDominantHandWithoutFiringActions() {
+        val physics = EmotionalPetPhysics(1080f, 1920f, 96f, Random(9))
+        val engine = TwoHandGestureEngine()
+
+        val frames = feedPair(engine, HandGesture.PINCH, HandGesture.OPEN_PALM, frames = 8, startMs = 0L)
+        assertTrue(frames.all { it.action == TwoHandAction.NONE })
+        assertTrue(frames.none { it.actionJustTriggered })
+        assertEquals(HandGesture.PINCH, frames.last().dominantHand()?.gesture)
+
+        frames.forEach { physics.applyTwoHandGesture(it, 0.066f) }
+        // The pinching hand still drives the classic grab
+        assertTrue(physics.isHandGrabbing)
+        assertFalse(physics.isTwoHandCarrying)
     }
 }

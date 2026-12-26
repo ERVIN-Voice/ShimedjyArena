@@ -30,8 +30,12 @@ class CameraHandTracker(
     private val lifecycleOwner: LifecycleOwner,
     private val onGestureFrame: (HandGestureFrame) -> Unit,
     private val onStatusChanged: (String) -> Unit,
+    private val onTwoHandFrame: (TwoHandFrame) -> Unit = {},
 ) {
-    private val classifier = HandGestureClassifier(holdFrames = 2, smoothAlpha = 0.42f)
+    // One classifier per hand role so gestures never mix when both hands are visible
+    private val leftClassifier = HandGestureClassifier(holdFrames = 2, smoothAlpha = 0.42f)
+    private val rightClassifier = HandGestureClassifier(holdFrames = 2, smoothAlpha = 0.42f)
+    private val twoHandEngine = TwoHandGestureEngine()
     private var cameraProvider: ProcessCameraProvider? = null
     private var handLandmarker: HandLandmarker? = null
     private var analysisExecutor: ExecutorService? = null
@@ -45,7 +49,9 @@ class CameraHandTracker(
         if (isRunning.get() && useFrontCamera == frontCamera) return
         stop()
         useFrontCamera = frontCamera
-        classifier.reset()
+        leftClassifier.reset()
+        rightClassifier.reset()
+        twoHandEngine.reset()
 
         val landmarker = createLandmarker() ?: return
         handLandmarker = landmarker
@@ -79,8 +85,12 @@ class CameraHandTracker(
         handLandmarker = null
         runCatching { analysisExecutor?.shutdownNow() }
         analysisExecutor = null
-        classifier.reset()
-        onGestureFrame(HandGestureFrame(detected = false, gesture = HandGesture.NONE, timestampMs = SystemClock.uptimeMillis()))
+        leftClassifier.reset()
+        rightClassifier.reset()
+        twoHandEngine.reset()
+        val stoppedAt = SystemClock.uptimeMillis()
+        onGestureFrame(HandGestureFrame(detected = false, gesture = HandGesture.NONE, timestampMs = stoppedAt))
+        onTwoHandFrame(TwoHandFrame(timestampMs = stoppedAt))
     }
 
     private fun createLandmarker(): HandLandmarker? {
@@ -91,7 +101,7 @@ class CameraHandTracker(
             val options = HandLandmarker.HandLandmarkerOptions.builder()
                 .setBaseOptions(baseOptions)
                 .setRunningMode(RunningMode.LIVE_STREAM)
-                .setNumHands(1)
+                .setNumHands(2)
                 .setMinHandDetectionConfidence(0.45f)
                 .setMinHandPresenceConfidence(0.45f)
                 .setMinTrackingConfidence(0.45f)
@@ -179,14 +189,76 @@ class CameraHandTracker(
     private fun handleMediaPipeResult(result: HandLandmarkerResult) {
         if (!isRunning.get()) return
         val now = SystemClock.uptimeMillis()
-        val firstHand = result.landmarks().firstOrNull()
-        val points = firstHand?.map { Landmark2D(it.x(), it.y()) }
-        val gestureFrame = classifier.processLandmarks(
-            landmarks = points,
+
+        // Up to two hands; each hand is routed to the classifier that owns its screen side,
+        // so a pinch of the left hand never leaks into the right-hand state machine.
+        val hands = result.landmarks()
+            .asSequence()
+            .filter { it.size >= 21 }
+            .map { hand -> hand.map { Landmark2D(it.x(), it.y()) } }
+            .sortedBy { mirroredPalmX(it) }
+            .toList()
+
+        val leftPoints: List<Landmark2D>?
+        val rightPoints: List<Landmark2D>?
+        if (hands.size >= 2) {
+            leftPoints = hands[0]
+            rightPoints = hands[1]
+        } else {
+            // A lone hand keeps the role of the screen side it is on (no role flapping)
+            val only = hands.firstOrNull()
+            val isLeftSide = only != null && mirroredPalmX(only) < 0.5f
+            leftPoints = if (isLeftSide) only else null
+            rightPoints = if (isLeftSide) null else only
+        }
+
+        val leftFrame = leftClassifier.processLandmarks(
+            landmarks = leftPoints,
             timestampMs = now,
             mirrorX = useFrontCamera,
         )
-        onGestureFrame(gestureFrame)
+        val rightFrame = rightClassifier.processLandmarks(
+            landmarks = rightPoints,
+            timestampMs = now,
+            mirrorX = useFrontCamera,
+        )
+
+        val trackedHands = ArrayList<TrackedHand>(2)
+        if (leftFrame.detected) {
+            trackedHands += TrackedHand(
+                role = HandRole.LEFT,
+                gesture = leftFrame.gesture,
+                palmX = leftFrame.palmX,
+                palmY = leftFrame.palmY,
+                velocityX = leftFrame.velocityX,
+                velocityY = leftFrame.velocityY,
+            )
+        }
+        if (rightFrame.detected) {
+            trackedHands += TrackedHand(
+                role = HandRole.RIGHT,
+                gesture = rightFrame.gesture,
+                palmX = rightFrame.palmX,
+                palmY = rightFrame.palmY,
+                velocityX = rightFrame.velocityX,
+                velocityY = rightFrame.velocityY,
+            )
+        }
+
+        // Classic one-hand pipeline (kept for hand-off acceptance and HUD compatibility)
+        onGestureFrame(
+            when {
+                leftFrame.detected -> leftFrame
+                else -> rightFrame
+            },
+        )
+        onTwoHandFrame(twoHandEngine.process(trackedHands, now))
+    }
+
+    /** Palm X in mirrored (selfie) camera space, used only to assign LEFT / RIGHT roles. */
+    private fun mirroredPalmX(points: List<Landmark2D>): Float {
+        val raw = (points[0].x + points[5].x + points[9].x + points[13].x + points[17].x) / 5f
+        return if (useFrontCamera) 1f - raw else raw
     }
 
     companion object {

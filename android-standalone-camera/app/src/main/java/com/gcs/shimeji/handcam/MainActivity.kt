@@ -548,6 +548,25 @@ private fun HandCamControlScreen(
                             onCheckedChange = { updateSettings(settings.copy(showGestureBadge = it)) },
                         )
                     }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Две руки одновременно", color = Color(0xFFEEF3FF), fontSize = 13.sp)
+                            Text(
+                                "🤝 держать двумя руками · 🫶 обнимашки · 🙌 веселье · 😴 колыбельная",
+                                color = Color(0xFF93A7C8),
+                                fontSize = 11.sp,
+                            )
+                        }
+                        Switch(
+                            checked = settings.twoHandModeEnabled,
+                            onCheckedChange = { updateSettings(settings.copy(twoHandModeEnabled = it)) },
+                        )
+                    }
                 }
             }
         }
@@ -646,6 +665,12 @@ private fun HandCamControlScreen(
                 Text("• ☝️ Указательный палец — позвать чубрика бежать к руке", color = Color(0xFFCBD7EE), fontSize = 12.sp)
                 Text("• ✌️ Два пальца (Peace) — праздничный прыжок с сердечками", color = Color(0xFFCBD7EE), fontSize = 12.sp)
                 Text("• ✊ Удержать кулак — уложить спать (Zzz)", color = Color(0xFFCBD7EE), fontSize = 12.sp)
+                Text("— Две руки —", color = Color(0xFF66FCF1), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Text("• 🤝 Щипок обеими руками — держать чубрика между ладонями", color = Color(0xFFCBD7EE), fontSize = 12.sp)
+                Text("• ↔️ Развести руки — растянуть (сплющить) чубрика в руках", color = Color(0xFFCBD7EE), fontSize = 12.sp)
+                Text("• 🫶 Две ладони — обнимашки с сердечками", color = Color(0xFFCBD7EE), fontSize = 12.sp)
+                Text("• ✌️✌️ Два «мира» — двойное веселье с прыжком", color = Color(0xFFCBD7EE), fontSize = 12.sp)
+                Text("• ✊✊ Два кулака — колыбельная (Zzz)", color = Color(0xFFCBD7EE), fontSize = 12.sp)
             }
         }
 
