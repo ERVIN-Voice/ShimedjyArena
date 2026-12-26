@@ -70,6 +70,7 @@ class HandMouseOverlayService : LifecycleService() {
                 settings = prefs.load()
                 applySettings()
                 overlayView?.showHud = settings.showHud
+                overlayView?.showSkeleton = settings.showSkeleton
                 startTracking()
             }
         }
@@ -84,6 +85,7 @@ class HandMouseOverlayService : LifecycleService() {
     override fun onDestroy() {
         HandMouseRuntimeState.setRunning(false)
         HandMouseRuntimeState.setCursorLabel("Остановлено")
+        HandMouseRuntimeState.clearHands()
         HandMouseRuntimeState.setCameraStatus("Остановлена")
         stopCursorLoop()
         runCatching { tracker?.stop() }
@@ -111,6 +113,7 @@ class HandMouseOverlayService : LifecycleService() {
         if (!hasCameraPermission()) {
             HandMouseRuntimeState.setCameraStatus("Нет разрешения на камеру")
             HandMouseRuntimeState.setCursorLabel("Дайте доступ к камере")
+            HandMouseRuntimeState.clearHands()
             return
         }
         val tracker = tracker ?: HandTracker(
@@ -135,8 +138,23 @@ class HandMouseOverlayService : LifecycleService() {
         cursorAnimator.setTarget(state.cursorX, state.cursorY)
         val shown = state.copy(cursorX = cursorAnimator.x, cursorY = cursorAnimator.y)
         overlayView?.update(shown, settings.showHud)
+        overlayView?.setHandSkeletons(
+            left = pair.left?.landmarks ?: emptyList(),
+            right = pair.right?.landmarks ?: emptyList(),
+            enabled = settings.showSkeleton,
+        )
         HandMouseRuntimeState.setCursorLabel(state.label)
+        HandMouseRuntimeState.setHands(
+            detected = pair.count,
+            left = describeHand(pair.left),
+            right = describeHand(pair.right),
+        )
         execute(state.command)
+    }
+
+    private fun describeHand(hand: HandSample?): String {
+        if (hand == null) return "не в кадре"
+        return "${hand.pose.badge} ${"%.2f".format(hand.pinchRatio)}"
     }
 
     /** Repaint the cursor at display rate (60-120 Hz) between camera frames. */

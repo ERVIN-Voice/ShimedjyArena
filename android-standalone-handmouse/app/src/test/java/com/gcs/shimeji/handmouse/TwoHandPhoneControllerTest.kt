@@ -240,15 +240,36 @@ class TwoHandPhoneControllerTest {
     }
 
     @Test
-    fun turboProfileHasLowerLatencyThanSmoothProfile() {
+    fun speedProfilesGetMonotonicallyFaster() {
         val smooth = HandMouseSettings(speedProfile = SpeedProfile.SMOOTH).toConfig(1000f, 2000f)
         val turbo = HandMouseSettings(speedProfile = SpeedProfile.TURBO).toConfig(1000f, 2000f)
+        val maximum = HandMouseSettings(speedProfile = SpeedProfile.MAXIMUM).toConfig(1000f, 2000f)
 
         assertTrue(turbo.tapConfirmSec < smooth.tapConfirmSec)
-        assertTrue(turbo.dragHoldSec < smooth.dragHoldSec)
-        assertTrue(turbo.predictiveLookAheadSec > smooth.predictiveLookAheadSec)
-        assertTrue(turbo.smoothingAlpha > smooth.smoothingAlpha)
-        assertTrue(SpeedProfile.targetFps(SpeedProfile.TURBO) >= 45f)
-        assertTrue(SpeedProfile.captureWidth(SpeedProfile.TURBO) < SpeedProfile.captureWidth(SpeedProfile.SMOOTH))
+        assertTrue(maximum.tapConfirmSec < turbo.tapConfirmSec)
+        assertTrue(maximum.dragHoldSec < turbo.dragHoldSec)
+        assertTrue(maximum.predictiveLookAheadSec > turbo.predictiveLookAheadSec)
+        assertTrue(maximum.scrollSensitivity > turbo.scrollSensitivity)
+
+        assertTrue(SpeedProfile.targetFps(SpeedProfile.SMOOTH) < SpeedProfile.targetFps(SpeedProfile.TURBO))
+        assertTrue(SpeedProfile.targetFps(SpeedProfile.MAXIMUM) >= 60f)
+        assertTrue(SpeedProfile.captureWidth(SpeedProfile.MAXIMUM) < SpeedProfile.captureWidth(SpeedProfile.TURBO))
+        assertTrue(SpeedProfile.captureHeight(SpeedProfile.MAXIMUM) < SpeedProfile.captureHeight(SpeedProfile.SMOOTH))
+
+        // Default profile is the fastest one
+        assertEquals(SpeedProfile.MAXIMUM, HandMouseSettings().speedProfile)
+    }
+
+    @Test
+    fun handFilterExposes21LandmarksForSkeletonView() {
+        val filter = HandSideFilter(holdFrames = 1)
+        val landmarks = (0 until 21).map { i -> Landmark2D(0.30f + i * 0.01f, 0.5f) }
+
+        val sample = filter.process(landmarks, mirrorX = true)
+        assertNotNull(sample)
+        assertEquals(21, sample?.landmarks?.size)
+        // Landmarks are mirrored for a selfie camera -> 0.30 becomes 0.70
+        assertTrue((sample?.landmarks?.first()?.x ?: 0f) > 0.6f)
+        assertTrue(sample?.landmarks?.all { it.x in 0f..1f } == true)
     }
 }

@@ -75,6 +75,9 @@ class MainActivity : ComponentActivity() {
                 val cameraStatus by HandMouseRuntimeState.cameraStatus.collectAsState()
                 val cursorLabel by HandMouseRuntimeState.cursorLabel.collectAsState()
                 val actions by HandMouseRuntimeState.actionsCount.collectAsState()
+                val handsDetected by HandMouseRuntimeState.handsDetected.collectAsState()
+                val leftHand by HandMouseRuntimeState.leftHand.collectAsState()
+                val rightHand by HandMouseRuntimeState.rightHand.collectAsState()
 
                 MainScreen(
                     settings = settings,
@@ -82,6 +85,9 @@ class MainActivity : ComponentActivity() {
                     cameraStatus = cameraStatus,
                     cursorLabel = cursorLabel,
                     actionsCount = actions,
+                    handsDetected = handsDetected,
+                    leftHand = leftHand,
+                    rightHand = rightHand,
                     cameraGranted = cameraGranted,
                     overlayGranted = overlayGranted,
                     accessibilityGranted = accessibilityGranted,
@@ -138,6 +144,9 @@ private fun MainScreen(
     cameraStatus: String,
     cursorLabel: String,
     actionsCount: Int,
+    handsDetected: Int,
+    leftHand: String,
+    rightHand: String,
     cameraGranted: Boolean,
     overlayGranted: Boolean,
     accessibilityGranted: Boolean,
@@ -173,6 +182,13 @@ private fun MainScreen(
             cameraStatus = cameraStatus,
             cursorLabel = cursorLabel,
             actionsCount = actionsCount,
+        )
+
+        PalmsCard(
+            handsDetected = handsDetected,
+            leftHand = leftHand,
+            rightHand = rightHand,
+            showSkeleton = settings.showSkeleton,
         )
 
         PermissionsCard(
@@ -244,6 +260,11 @@ private fun MainScreen(
                 checked = settings.showHud,
                 onChange = { onSettingsChange(settings.copy(showHud = it)) },
             )
+            SwitchRow(
+                label = "🖐 Показывать скелеты ладоней (21 точка) поверх экрана",
+                checked = settings.showSkeleton,
+                onChange = { onSettingsChange(settings.copy(showSkeleton = it)) },
+            )
             Text("Скорость отклика", color = Color(0xFFCBD7EE), fontSize = 12.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(
@@ -261,10 +282,18 @@ private fun MainScreen(
                     onClick = { onSettingsChange(settings.copy(speedProfile = SpeedProfile.TURBO)) },
                     label = { Text("Турбо ⚡") },
                 )
+                FilterChip(
+                    selected = settings.speedProfile == SpeedProfile.MAXIMUM,
+                    onClick = { onSettingsChange(settings.copy(speedProfile = SpeedProfile.MAXIMUM)) },
+                    label = { Text("Максимум 🚀") },
+                )
             }
             Text(
-                "Турбо: 45 FPS, кадр ${settings.captureWidth}×${settings.captureHeight}, предсказание курсора 55 мс, клик ~0.08 с. " +
-                    "Сглаживание курсора идёт на 60+ Гц между кадрами камеры. Больше FPS = выше расход батареи.",
+                "${SpeedProfile.label(settings.speedProfile)}: ${settings.targetFps.toInt()} FPS, кадр " +
+                    "${settings.captureWidth}×${settings.captureHeight}, предсказание " +
+                    "${(SpeedProfile.lookAheadSec(settings.speedProfile) * 1000).toInt()} мс, клик ~" +
+                    "${"%.2f".format(settings.toConfig(1000f, 2000f).tapConfirmSec)} с. " +
+                    "Курсор интерполируется на частоте экрана между кадрами камеры.",
                 color = Color(0xFF93A7C8),
                 fontSize = 11.sp,
             )
@@ -299,6 +328,45 @@ private fun MainScreen(
             color = Color(0xFF6D7E9C),
             fontSize = 11.sp,
         )
+    }
+}
+
+@Composable
+private fun PalmsCard(
+    handsDetected: Int,
+    leftHand: String,
+    rightHand: String,
+    showSkeleton: Boolean,
+) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF161D2E)),
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Как регистрируются ладони", color = Color(0xFF66FCF1), fontWeight = FontWeight.Bold, fontSize = 15.sp)
+            Text(
+                when (handsDetected) {
+                    0 -> "👐 Руки не в кадре — покажите ладони камере"
+                    1 -> "🖐 В кадре 1 рука — вторая нужна для второго «пальца» и навигации"
+                    else -> "🙌 В кадре 2 руки — полная схема доступна"
+                },
+                color = if (handsDetected >= 2) Color(0xFF4DE09D) else Color(0xFFFFC46B),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+            )
+            Text("Ведущая (правая): $rightHand", color = Color(0xFFCBD7EE), fontSize = 12.sp)
+            Text("Вторая (левая): $leftHand", color = Color(0xFFCBD7EE), fontSize = 12.sp)
+            Text(
+                if (showSkeleton) {
+                    "На экране поверх всех окон: зелёный скелет = ведущая рука, жёлтый = вторая, точки = 21 landmark MediaPipe."
+                } else {
+                    "Включите «Показывать скелеты ладоней», чтобы видеть 21 точку и кости рук прямо поверх всех приложений."
+                },
+                color = Color(0xFF93A7C8),
+                fontSize = 11.sp,
+            )
+        }
     }
 }
 

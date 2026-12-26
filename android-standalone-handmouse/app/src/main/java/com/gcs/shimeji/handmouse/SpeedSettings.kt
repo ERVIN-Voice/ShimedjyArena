@@ -5,60 +5,70 @@ object SpeedProfile {
     const val SMOOTH = 0
     const val FAST = 1
     const val TURBO = 2
+    const val MAXIMUM = 3
 
-    fun label(profile: Int): String = when (profile.coerceIn(0, 2)) {
+    fun label(profile: Int): String = when (profile.coerceIn(0, MAXIMUM)) {
         SMOOTH -> "Плавно"
         FAST -> "Быстро"
-        else -> "Турбо"
+        TURBO -> "Турбо"
+        else -> "Максимум"
     }
 
-    fun targetFps(profile: Int): Float = when (profile.coerceIn(0, 2)) {
+    fun targetFps(profile: Int): Float = when (profile.coerceIn(0, MAXIMUM)) {
         SMOOTH -> 18f
         FAST -> 30f
-        else -> 45f
+        TURBO -> 45f
+        else -> 60f
     }
 
-    fun captureWidth(profile: Int): Int = when (profile.coerceIn(0, 2)) {
+    fun captureWidth(profile: Int): Int = when (profile.coerceIn(0, MAXIMUM)) {
         SMOOTH -> 320
         FAST -> 288
-        else -> 256
-    }
-
-    fun captureHeight(profile: Int): Int = when (profile.coerceIn(0, 2)) {
-        SMOOTH -> 240
-        FAST -> 216
+        TURBO -> 256
         else -> 192
     }
 
+    fun captureHeight(profile: Int): Int = when (profile.coerceIn(0, MAXIMUM)) {
+        SMOOTH -> 240
+        FAST -> 216
+        TURBO -> 192
+        else -> 144
+    }
+
     /** Multiplier applied to the user's click/drag/scroll sliders. */
-    fun latencyScale(profile: Int): Float = when (profile.coerceIn(0, 2)) {
+    fun latencyScale(profile: Int): Float = when (profile.coerceIn(0, MAXIMUM)) {
         SMOOTH -> 1f
         FAST -> 0.85f
-        else -> 0.65f
+        TURBO -> 0.65f
+        else -> 0.45f
     }
 
-    fun smoothingAlpha(profile: Int): Float = when (profile.coerceIn(0, 2)) {
+    fun smoothingAlpha(profile: Int): Float = when (profile.coerceIn(0, MAXIMUM)) {
         SMOOTH -> 0.30f
         FAST -> 0.55f
-        else -> 0.72f
+        TURBO -> 0.72f
+        else -> 0.9f
     }
 
-    fun lookAheadSec(profile: Int): Float = when (profile.coerceIn(0, 2)) {
+    fun lookAheadSec(profile: Int): Float = when (profile.coerceIn(0, MAXIMUM)) {
         SMOOTH -> 0.012f
         FAST -> 0.035f
-        else -> 0.055f
+        TURBO -> 0.055f
+        else -> 0.075f
     }
 
-    fun smoothingBoost(profile: Int): Float = when (profile.coerceIn(0, 2)) {
+    fun smoothingBoost(profile: Int): Float = when (profile.coerceIn(0, MAXIMUM)) {
         SMOOTH -> 1.5f
         FAST -> 1.8f
-        else -> 2.6f
+        TURBO -> 2.6f
+        else -> 3.2f
     }
 
-    fun scrollBoost(profile: Int): Float = when (profile.coerceIn(0, 2)) {
+    fun scrollBoost(profile: Int): Float = when (profile.coerceIn(0, MAXIMUM)) {
         SMOOTH -> 1f
         FAST -> 1.15f
-        else -> 1.4f
+        TURBO -> 1.4f
+        else -> 1.6f
     }
 }
 
@@ -72,8 +82,10 @@ data class HandMouseSettings(
     val showHud: Boolean = true,
     val useFrontCamera: Boolean = true,
     val freezeOnPrePinch: Boolean = true,
-    /** [SpeedProfile.SMOOTH] / [SpeedProfile.FAST] / [SpeedProfile.TURBO]. */
-    val speedProfile: Int = SpeedProfile.TURBO,
+    /** Draw the 21-point hand skeletons on the floating overlay (tracking debug view). */
+    val showSkeleton: Boolean = true,
+    /** [SpeedProfile.SMOOTH] / .FAST / .TURBO / .MAXIMUM. */
+    val speedProfile: Int = SpeedProfile.MAXIMUM,
 ) {
     val targetFps: Float get() = SpeedProfile.targetFps(speedProfile)
     val captureWidth: Int get() = SpeedProfile.captureWidth(speedProfile)

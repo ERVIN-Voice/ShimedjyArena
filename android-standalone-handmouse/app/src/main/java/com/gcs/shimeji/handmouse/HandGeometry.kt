@@ -21,6 +21,8 @@ data class HandSample(
     val palmX: Float = 0.5f,
     val palmY: Float = 0.5f,
     val pinchRatio: Float = 1f,
+    /** Mirrored normalized landmarks (21) used by the on-screen skeleton debug view. */
+    val landmarks: List<Landmark2D> = emptyList(),
 )
 
 /** Both hands for a single camera frame (already mirrored for a front camera). */
@@ -140,6 +142,7 @@ class HandSideFilter(
             palmX = cx,
             palmY = cy,
             pinchRatio = reading.pinchRatio,
+            landmarks = pts,
         )
     }
 }

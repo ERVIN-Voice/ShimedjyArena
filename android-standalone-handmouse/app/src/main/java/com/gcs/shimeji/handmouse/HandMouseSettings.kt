@@ -22,6 +22,21 @@ object HandMouseRuntimeState {
     private val _actionsCount = MutableStateFlow(0)
     val actionsCount: StateFlow<Int> = _actionsCount.asStateFlow()
 
+    private val _handsDetected = MutableStateFlow(0)
+    val handsDetected: StateFlow<Int> = _handsDetected.asStateFlow()
+
+    private val _leftHand = MutableStateFlow("—")
+    val leftHand: StateFlow<String> = _leftHand.asStateFlow()
+
+    private val _rightHand = MutableStateFlow("—")
+    val rightHand: StateFlow<String> = _rightHand.asStateFlow()
+
+    fun setHands(detected: Int, left: String, right: String) {
+        _handsDetected.value = detected
+        if (_leftHand.value != left) _leftHand.value = left
+        if (_rightHand.value != right) _rightHand.value = right
+    }
+
     fun setRunning(value: Boolean) {
         _isRunning.value = value
     }
@@ -45,6 +60,10 @@ object HandMouseRuntimeState {
     fun resetActions() {
         _actionsCount.value = 0
     }
+
+    fun clearHands() {
+        setHands(0, "—", "—")
+    }
 }
 
 class HandMousePreferences(context: Context) {
@@ -59,7 +78,8 @@ class HandMousePreferences(context: Context) {
         showHud = prefs.getBoolean(KEY_SHOW_HUD, true),
         useFrontCamera = prefs.getBoolean(KEY_FRONT_CAMERA, true),
         freezeOnPrePinch = prefs.getBoolean(KEY_FREEZE, true),
-        speedProfile = prefs.getInt(KEY_SPEED_PROFILE, SpeedProfile.TURBO).coerceIn(0, 2),
+        showSkeleton = prefs.getBoolean(KEY_SHOW_SKELETON, true),
+        speedProfile = prefs.getInt(KEY_SPEED_PROFILE, SpeedProfile.MAXIMUM).coerceIn(0, SpeedProfile.MAXIMUM),
     )
 
     fun save(settings: HandMouseSettings) {
@@ -72,7 +92,8 @@ class HandMousePreferences(context: Context) {
             .putBoolean(KEY_SHOW_HUD, settings.showHud)
             .putBoolean(KEY_FRONT_CAMERA, settings.useFrontCamera)
             .putBoolean(KEY_FREEZE, settings.freezeOnPrePinch)
-            .putInt(KEY_SPEED_PROFILE, settings.speedProfile.coerceIn(0, 2))
+            .putBoolean(KEY_SHOW_SKELETON, settings.showSkeleton)
+            .putInt(KEY_SPEED_PROFILE, settings.speedProfile.coerceIn(0, SpeedProfile.MAXIMUM))
             .apply()
     }
 
@@ -87,5 +108,6 @@ class HandMousePreferences(context: Context) {
         private const val KEY_FRONT_CAMERA = "front_camera"
         private const val KEY_FREEZE = "freeze_pre_pinch"
         private const val KEY_SPEED_PROFILE = "speed_profile"
+        private const val KEY_SHOW_SKELETON = "show_skeleton"
     }
 }
