@@ -286,7 +286,8 @@ class TwoHandPhoneControllerTest {
         val topEdge = PreviewMapping.fillCenter(0.5f, 0f, 240, 320, 1080f, 2400f)
         assertEquals(0f, topEdge.second, 0.01f)
 
-        // Degenerate sizes must never produce NaN / crash
-        assertEquals(0.5f to 0.5f, PreviewMapping.fillCenter(0.5f, 0.5f, 0, 0, 100f, 100f))
+        // Degenerate sizes must never produce NaN / crash (0,0 -> 0,0)
+        assertEquals(0f to 0f, PreviewMapping.fillCenter(0.5f, 0.5f, 0, 0, 100f, 100f))
+        assertEquals(0f to 0f, PreviewMapping.fillCenter(0.5f, 0.5f, 240, 320, 0f, 0f))
     }
 }
