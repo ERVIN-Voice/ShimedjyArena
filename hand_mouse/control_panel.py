@@ -23,6 +23,7 @@ from hand_mouse.cursor_engine import (
     HandMouseFrameState,
     PointerMode,
 )
+from hand_mouse.two_hand import TwoHandFrame, TwoHandGestureRecognizer
 from hand_mouse.target_overlay import ClickTargetOverlayWindow
 from hand_mouse.win_input import create_default_pointer_backend
 from windows.camera import CameraFrame, ThreadedCameraReader, create_camera, probe_cameras
@@ -105,12 +106,14 @@ class HandMouseMainWindow(QtWidgets.QWidget):
             auto_download_model=auto_download_model,
         )
         self._tracker_status = get_last_mediapipe_status() or self._detector.name
-        self._recognizer = GestureRecognizer(
+        # Two-hand mode: leading hand = cursor, second hand = RMB / double click / clutch / scroll
+        self._recognizer = TwoHandGestureRecognizer(
             detector=self._detector,
             hold_frames=2,
             pinch_ratio_threshold=0.40,
             pinch_release_threshold=0.52,
             miss_tolerance=1,
+            mirrored=self._mirror_preview_and_input,
         )
         self._reader: ThreadedCameraReader | None = None
 
@@ -242,6 +245,8 @@ class HandMouseMainWindow(QtWidgets.QWidget):
             "✌️ <b>2 пальца (Peace)</b> — заморозка точки + удержание 0.3с = <b>ПКМ</b> (без случайных нажатий!)",
             "🖐️ <b>Ладонь (5 пальцев)</b> — плавный <b>Скролл</b> вверх / вниз движением руки",
             "✊ <b>Кулак (Fist)</b> — <b>Пауза / Сцепление</b> (курсор замирает, чтобы удобно переставить руку)",
+            "🖐️🖐️ <b>Две руки</b>: <b>вторая рука</b> — 🤏 <b>ПКМ</b>, ✌️ <b>2×ЛКМ</b>, ✊ <b>заморозка курсора</b>, ладонь = <b>скролл</b>",
+            "✊✊ <b>Оба кулака 0.6 с</b> — <b>СТОП-КРАН</b> (пауза / продолжить, курсор не дёргается)",
             "⌨️ <b>Клавиша F8</b> — мгновенная Пауза / Старт из любого окна",
         ]
         for line in guide_lines:
@@ -292,6 +297,14 @@ class HandMouseMainWindow(QtWidgets.QWidget):
         self._mirror_chk.setChecked(self._mirror_preview_and_input)
         self._mirror_chk.toggled.connect(self._on_mirror_toggled)
         row_cam2.addWidget(self._mirror_chk)
+
+        self._two_hand_chk = QtWidgets.QCheckBox("Две руки")
+        self._two_hand_chk.setToolTip(
+            "Вторая рука не двигает курсор: 🤏 ПКМ, ✌️ двойной клик, ✊ заморозка, ладонь — скролл"
+        )
+        self._two_hand_chk.setChecked(self._config.two_hand_enabled)
+        self._two_hand_chk.toggled.connect(self._on_two_hand_toggled)
+        row_cam2.addWidget(self._two_hand_chk)
 
         if isinstance(self._detector, OpenCVHandDetector):
             cal_btn = QtWidgets.QPushButton("Калибр. фон")
@@ -460,11 +473,23 @@ class HandMouseMainWindow(QtWidgets.QWidget):
         self._config.enabled = not self._config.enabled
         if not self._config.enabled:
             self._controller.release_all()
+        else:
+            # Resuming from the panel/F8 always clears the gesture emergency stop
+            self._controller.set_emergency_paused(False)
         self._refresh_toggle_button()
 
     def _on_mirror_toggled(self, checked: bool) -> None:
         self._mirror_preview_and_input = bool(checked)
+        if hasattr(self._recognizer, "set_mirrored"):
+            self._recognizer.set_mirrored(self._mirror_preview_and_input)
+        else:
+            self._recognizer.reset()
+
+    def _on_two_hand_toggled(self, checked: bool) -> None:
+        self._config.two_hand_enabled = bool(checked)
         self._recognizer.reset()
+        if not checked:
+            self._controller.set_emergency_paused(False)
 
     def _on_aim_mode_changed(self) -> None:
         data = self._aim_combo.currentData()
@@ -580,21 +605,23 @@ class HandMouseMainWindow(QtWidgets.QWidget):
         else:
             proc_frame = frame
 
-        event = self._recognizer.process_frame(proc_frame)
-        state = self._controller.update(event, now=time.monotonic())
+        two = self._recognizer.process_frame(proc_frame)
+        event = two.primary
+        state = self._controller.update(event, now=time.monotonic(), second=two.secondary)
 
         # Update click-through targeting reticle over the exact screen click pixel!
         self._overlay.update_state(state, use_qt_cursor_pos=True)
 
         # Update live camera HUD only when panel is visible (saves CPU when minimized to tray!)
         if self.isVisible():
-            self._render_preview(proc_frame, event, state)
+            self._render_preview(proc_frame, event, state, two)
 
     def _render_preview(
         self,
         frame: CameraFrame,
         event,
         state: HandMouseFrameState,
+        two: TwoHandFrame | None = None,
     ) -> None:
         mode_tag = state.mode.value.upper()
         lock_tag = " [LOCKED]" if state.target_locked else ""
@@ -606,15 +633,22 @@ class HandMouseMainWindow(QtWidgets.QWidget):
             fps=self._reader.fps if self._reader is not None else 0.0,
             show_mask=self._show_mask,
             control_zone_norm=self._config.active_zone_rect(),
+            second_hand=two.secondary_hand if two is not None else None,
+            second_gesture=state.second_gesture,
+            second_action=state.second_action,
         )
         pix = bgr_to_qpixmap(canvas, self._preview_label.width() - 4, self._preview_label.height() - 4)
         self._preview_label.setPixmap(pix)
 
         lock_badge = "🔒 ЗАФИКСИРОВАНО" if state.target_locked else "Свободно"
         fps_val = self._reader.fps if self._reader is not None else 0.0
+        hands_val = two.hand_count if two is not None else 0
+        second_val = state.second_action or "—"
+        stop_val = " | 🛑 СТОП-КРАН" if state.emergency_paused else ""
         self._status_label.setText(
-            f"Трекер: {event.hand.tracker_name} | {fps_val:.0f} FPS | "
-            f"Жест: {event.gesture.value} | Точка: ({state.target_x}, {state.target_y}) | {lock_badge}"
+            f"Трекер: {event.hand.tracker_name} | {fps_val:.0f} FPS | Рук: {hands_val} | "
+            f"Жест: {event.gesture.value} | 2-я рука: {second_val} | "
+            f"Точка: ({state.target_x}, {state.target_y}) | {lock_badge}{stop_val}"
         )
 
     # ------------------------------------------------------------------

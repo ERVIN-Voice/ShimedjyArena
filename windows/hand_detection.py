@@ -664,6 +664,92 @@ class MediaPipeHandDetector(HandDetector):
         self._last_bbox = analyzed.bounding_box
         return analyzed
 
+    def detect_two(
+        self,
+        frame: "CameraFrame",
+    ) -> tuple[HandDetectionResult, HandDetectionResult | None]:
+        """Detect up to two hands in a single MediaPipe pass.
+
+        Returns `(leading, secondary)` where the *leading* hand is the right-most hand in
+        the mirrored selfie view (same rule as the phone app: right hand drives the cursor,
+        left hand fires system actions). `secondary` is `None` when only one hand is visible.
+        """
+        bgr = frame.frame_bgr
+        if bgr is None or bgr.size == 0 or bgr.ndim != 3:
+            return (
+                HandDetectionResult(detected=False, depth_available=False, tracker_name="mediapipe"),
+                None,
+            )
+
+        work_bgr = bgr
+        if self._enhance_low_light:
+            work_bgr = enhance_low_quality_frame(work_bgr, force=False)
+
+        rgb = np.ascontiguousarray(cv2.cvtColor(work_bgr, cv2.COLOR_BGR2RGB))
+        mp_image = self._mp.Image(image_format=self._mp.ImageFormat.SRGB, data=rgb)
+
+        ts_ms = int(frame.timestamp * 1000.0)
+        if ts_ms <= self._last_ts_ms:
+            ts_ms = self._last_ts_ms + 1
+        self._last_ts_ms = ts_ms
+
+        result = self._landmarker.detect_for_video(mp_image, ts_ms)
+        hand_landmarks = getattr(result, "hand_landmarks", None) or []
+        handedness = getattr(result, "handedness", None) or []
+
+        if not hand_landmarks:
+            self._miss_streak += 1
+            if self._miss_streak >= 8:
+                self._last_palm = None
+                self._last_bbox = None
+                self._reset_landmark_filters()
+            return (
+                HandDetectionResult(detected=False, depth_available=False, tracker_name="mediapipe"),
+                None,
+            )
+
+        self._miss_streak = 0
+        candidates: list[tuple[list[Point2D], float]] = []
+        for idx, raw_lms in enumerate(hand_landmarks):
+            if len(raw_lms) < 21:
+                continue
+            pts = [
+                Point2D(
+                    x=min(1.0, max(0.0, float(lm.x))),
+                    y=min(1.0, max(0.0, float(lm.y))),
+                )
+                for lm in raw_lms
+            ]
+            conf = 0.88
+            if idx < len(handedness) and handedness[idx]:
+                conf = float(handedness[idx][0].score)
+            candidates.append((pts, conf))
+
+        if not candidates:
+            return (
+                HandDetectionResult(detected=False, depth_available=False, tracker_name="mediapipe"),
+                None,
+            )
+
+        def palm_x(entry: tuple[list[Point2D], float]) -> float:
+            pts = entry[0]
+            return (pts[0].x + pts[5].x + pts[9].x + pts[13].x + pts[17].x) / 5.0
+
+        # The frame is already flipped when mirroring is on, so the right-most hand
+        # (max X) is the user's right = leading/cursor hand.
+        candidates.sort(key=palm_x, reverse=True)
+
+        analyzed: list[HandDetectionResult] = []
+        for idx, (pts, conf) in enumerate(candidates[:2]):
+            if idx == 0 and self._smooth_landmarks and len(pts) == 21:
+                pts = [self._lm_filters[i].filter(pts[i], frame.timestamp) for i in range(21)]
+            analyzed.append(analyze_21_landmarks(pts, confidence=conf, tracker_name="mediapipe"))
+
+        primary = analyzed[0]
+        self._last_palm = primary.palm_center
+        self._last_bbox = primary.bounding_box
+        return primary, (analyzed[1] if len(analyzed) > 1 else None)
+
     def close(self) -> None:
         if hasattr(self, "_landmarker") and self._landmarker is not None:
             self._landmarker.close()
@@ -1408,6 +1494,9 @@ def draw_hand_overlay(
     roi_norm: tuple[float, float, float, float] | None = None,
     control_zone_norm: tuple[float, float, float, float] | None = None,
     pet_emotion: str = "",
+    second_hand: HandDetectionResult | None = None,
+    second_gesture: GestureType | None = None,
+    second_action: str = "",
 ) -> np.ndarray:
     """Render real-time hand skeleton/contour, finger-state pills, pinch meter, palm crosshair,
     full-screen control zone guide, and gesture HUD onto a BGR frame.
@@ -1490,6 +1579,30 @@ def draw_hand_overlay(
             cv2.rectangle(canvas, (bar_x, base_y - 14), (bar_x + bar_w, base_y - 4), (42, 50, 68), -1)
             fill_col = (80, 240, 145) if hand.pinch_ratio <= 0.42 else (86, 198, 224)
             cv2.rectangle(canvas, (bar_x, base_y - 14), (bar_x + int(bar_w * pinch_fill), base_y - 4), fill_col, -1)
+
+    # ---- Second hand (two-hand mode): amber skeleton + action label ----
+    if second_hand is not None and second_hand.detected and second_hand.landmarks_21:
+        s_pts = [(int(pt.x * w), int(pt.y * h)) for pt in second_hand.landmarks_21]
+        for a, b in HAND_CONNECTIONS:
+            cv2.line(canvas, s_pts[a], s_pts[b], (90, 180, 255), 2)
+        for idx, pt in enumerate(s_pts):
+            cv2.circle(canvas, pt, 3, (90, 180, 255), -1)
+        if second_gesture == GestureType.PINCH:
+            cv2.line(canvas, s_pts[4], s_pts[8], (80, 240, 255), 2)
+        second_label = second_action or (
+            second_gesture.value.upper() if second_gesture is not None else ""
+        )
+        if second_label:
+            cv2.putText(
+                canvas,
+                f"2-я рука: {second_label}",
+                (max(4, s_pts[0][0] - 60), max(60, s_pts[0][1] - 12)),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.44,
+                (90, 180, 255),
+                1,
+                cv2.LINE_AA,
+            )
 
     cv2.rectangle(canvas, (0, 0), (w, 48), (20, 24, 36), -1)
     gesture_label = event.gesture.value.upper()

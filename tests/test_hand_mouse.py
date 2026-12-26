@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import numpy as np
+
 from build_exe_handmouse.generate_icon import generate_icon
 from hand_mouse.cursor_engine import (
     HandMouseConfig,
@@ -244,3 +246,196 @@ def test_threaded_camera_reader_end_to_end_with_hand_mouse() -> None:
         assert st.target_x >= 0 and st.target_y >= 0
     finally:
         reader.stop()
+
+
+# ---------------------------------------------------------------------------
+# Two-hand PC control (second hand = system actions, never moves the cursor)
+# ---------------------------------------------------------------------------
+
+
+def _two_hand_controller(**cfg_overrides) -> tuple[HandMouseController, VirtualPointerBackend]:
+    ptr = VirtualPointerBackend(ScreenBounds(0, 0, 1920, 1080))
+    cfg = HandMouseConfig(
+        mirror_x=False,
+        left_click_confirm_sec=0.05,
+        yield_to_physical_mouse=False,
+        **cfg_overrides,
+    )
+    return HandMouseController(ptr, cfg), ptr
+
+
+def test_second_hand_pinch_fires_right_click_at_frozen_target() -> None:
+    ctrl, _ptr = _two_hand_controller()
+
+    aim = ctrl.update(_hand_event(GestureType.POINT, 0.50, 0.50, t=1.0, pinch_ratio=0.90), now=1.0)
+    assert aim.mode == PointerMode.AIM
+    target = (aim.target_x, aim.target_y)
+
+    # Second hand starts a pinch: RMB is armed, cursor must NOT move
+    armed = ctrl.update(
+        _hand_event(GestureType.POINT, 0.50, 0.50, t=1.05, pinch_ratio=0.90),
+        now=1.05,
+        second=_hand_event(GestureType.PINCH, 0.22, 0.50, t=1.05, pinch_ratio=0.30),
+    )
+    assert armed.two_hand is True
+    assert armed.second_gesture == GestureType.PINCH
+    assert armed.second_action.startswith("ПКМ")
+    assert (armed.target_x, armed.target_y) == target
+
+    # Confirmation window elapsed -> right click fires exactly at the frozen pixel
+    fired = ctrl.update(
+        _hand_event(GestureType.POINT, 0.50, 0.50, t=1.20, pinch_ratio=0.90),
+        now=1.20,
+        second=_hand_event(GestureType.PINCH, 0.22, 0.50, t=1.20, pinch_ratio=0.30),
+    )
+    assert fired.last_click is not None
+    assert fired.last_click.kind == "right"
+    assert (fired.last_click.x, fired.last_click.y) == target
+    assert (fired.target_x, fired.target_y) == target
+    assert fired.second_action == "ПКМ ✓"
+
+
+def test_second_hand_peace_gives_double_click() -> None:
+    ctrl, _ptr = _two_hand_controller()
+    ctrl.update(_hand_event(GestureType.POINT, 0.40, 0.55, t=1.0, pinch_ratio=0.90), now=1.0)
+    ctrl.update(
+        _hand_event(GestureType.POINT, 0.40, 0.55, t=1.05, pinch_ratio=0.90),
+        now=1.05,
+        second=_hand_event(GestureType.PEACE, 0.75, 0.50, t=1.05, pinch_ratio=0.72),
+    )
+    state = ctrl.update(
+        _hand_event(GestureType.POINT, 0.40, 0.55, t=1.25, pinch_ratio=0.90),
+        now=1.25,
+        second=_hand_event(GestureType.PEACE, 0.75, 0.50, t=1.25, pinch_ratio=0.72),
+    )
+    assert state.last_click is not None
+    assert state.last_click.kind == "double"
+    assert state.second_action.startswith("2×ЛКМ")
+
+
+def test_second_hand_fist_freezes_cursor_while_primary_moves() -> None:
+    ctrl, _ptr = _two_hand_controller()
+    start = ctrl.update(_hand_event(GestureType.POINT, 0.40, 0.40, t=1.0, pinch_ratio=0.90), now=1.0)
+    frozen = (start.target_x, start.target_y)
+
+    # Primary hand sweeps far right, second hand holds a fist -> cursor stays put
+    state = ctrl.update(
+        _hand_event(GestureType.POINT, 0.80, 0.80, t=1.30, pinch_ratio=0.90),
+        now=1.30,
+        second=_hand_event(GestureType.FIST, 0.20, 0.50, t=1.30, pinch_ratio=0.30),
+    )
+    assert state.mode == PointerMode.CLUTCH
+    assert state.second_action == "ЗАМОРОЗКА"
+    assert (state.target_x, state.target_y) == frozen
+
+    # Second hand opens (POINT) -> cursor catches up again
+    resumed = ctrl.update(
+        _hand_event(GestureType.POINT, 0.80, 0.80, t=1.60, pinch_ratio=0.90),
+        now=1.60,
+        second=_hand_event(GestureType.POINT, 0.20, 0.50, t=1.60, pinch_ratio=0.90),
+    )
+    assert resumed.mode == PointerMode.AIM
+    assert (resumed.target_x, resumed.target_y) != frozen
+
+
+def test_second_hand_open_palm_scrolls_the_wheel() -> None:
+    ctrl, ptr = _two_hand_controller()
+    ctrl.update(_hand_event(GestureType.POINT, 0.40, 0.40, t=1.0, pinch_ratio=0.90), now=1.0)
+
+    scroll_events = 0
+    for i, palm_y in enumerate([0.60, 0.50, 0.40, 0.30]):
+        ctrl.update(
+            _hand_event(GestureType.POINT, 0.40, 0.40, t=1.1 + i * 0.1, pinch_ratio=0.90),
+            now=1.1 + i * 0.1,
+            second=_hand_event(GestureType.RECEIVE_PET, 0.20, palm_y, t=1.1 + i * 0.1, pinch_ratio=0.90),
+        )
+    scroll_events = sum(1 for kind, _ in ptr.events if kind == "scroll")
+    assert scroll_events >= 1
+
+    # Palm stopped moving -> no endless scrolling
+    before = sum(1 for kind, _ in ptr.events if kind == "scroll")
+    ctrl.update(
+        _hand_event(GestureType.POINT, 0.40, 0.40, t=1.6, pinch_ratio=0.90),
+        now=1.6,
+        second=_hand_event(GestureType.RECEIVE_PET, 0.20, 0.30, t=1.6, pinch_ratio=0.90),
+    )
+    after = sum(1 for kind, _ in ptr.events if kind == "scroll")
+    assert after == before
+
+
+def test_two_fists_toggle_emergency_stop() -> None:
+    ctrl, _ptr = _two_hand_controller()
+    ctrl.update(_hand_event(GestureType.POINT, 0.5, 0.5, t=1.0, pinch_ratio=0.90), now=1.0)
+
+    def both_fists(t: float):
+        return ctrl.update(
+            _hand_event(GestureType.FIST, 0.4, 0.5, t=t, pinch_ratio=0.30),
+            now=t,
+            second=_hand_event(GestureType.FIST, 0.6, 0.5, t=t, pinch_ratio=0.30),
+        )
+
+    both_fists(1.05)
+    engaged = both_fists(1.75)  # held past emergency_stop_hold_sec (0.6 s)
+    assert engaged.emergency_paused is True
+    assert engaged.mode == PointerMode.PAUSED
+    assert engaged.pending_action == "СТОП-КРАН"
+
+    # While engaged nothing moves or clicks, even with a pointing hand
+    idle = ctrl.update(_hand_event(GestureType.POINT, 0.9, 0.9, t=2.0, pinch_ratio=0.90), now=2.0)
+    assert idle.mode == PointerMode.PAUSED
+    assert idle.last_click is None
+
+    # Panel/F8 resume clears the stop-cock
+    ctrl.set_emergency_paused(False)
+    resumed = ctrl.update(_hand_event(GestureType.POINT, 0.5, 0.5, t=2.4, pinch_ratio=0.90), now=2.4)
+    assert resumed.mode == PointerMode.AIM
+    assert resumed.emergency_paused is False
+
+
+def test_two_hand_recognizer_splits_hands_and_keeps_state_separate() -> None:
+    from hand_mouse.two_hand import TwoHandGestureRecognizer, split_two_hands
+    from windows.camera import CameraFrame
+
+    class FakeTwoHandDetector:
+        name = "fake_two_hand"
+
+        def __init__(self) -> None:
+            self.pair: tuple[HandDetectionResult, HandDetectionResult | None] = (
+                HandDetectionResult(detected=False),
+                None,
+            )
+
+        def detect(self, frame) -> HandDetectionResult:  # pragma: no cover - compatibility shim
+            return self.pair[0]
+
+        def detect_two(self, frame):
+            return self.pair
+
+    def hand(x: float, y: float) -> HandDetectionResult:
+        return HandDetectionResult(
+            detected=True,
+            confidence=0.95,
+            palm_center=Point2D(x, y),
+            landmarks_21=_make_21_landmarks(x, y),
+            tracker_name="mediapipe",
+        )
+
+    right = hand(0.70, 0.50)
+    left = hand(0.25, 0.50)
+    leading, secondary = split_two_hands([left, right], mirrored=True)
+    assert leading is right and secondary is left
+
+    detector = FakeTwoHandDetector()
+    detector.pair = (left, right)  # detector order is irrelevant, roles are re-split
+    rec = TwoHandGestureRecognizer(detector, hold_frames=1, mirrored=True)
+    frame = CameraFrame(
+        frame_bgr=np.zeros((48, 64, 3), dtype=np.uint8),
+        timestamp=1.0,
+        frame_index=0,
+        source_kind="test",
+    )
+    out = rec.process_frame(frame)
+    assert out.hand_count == 2
+    assert out.secondary is not None
+    assert out.primary_hand is right
+    assert out.secondary_hand is left

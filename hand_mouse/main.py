@@ -127,6 +127,41 @@ def _run_self_test(log_path: str = "") -> int:
         assert s2.last_click is not None and s2.last_click.kind == "left"
         lines.append(f"OK anti-misclick lock verified at ({s2.target_x}, {s2.target_y})")
 
+        # Two-hand: the second hand fires RMB at the frozen pixel and never moves the cursor
+        vptr_two = VirtualPointerBackend(ScreenBounds(0, 0, 1920, 1080))
+        cfg_two = HandMouseConfig(mirror_x=False, left_click_confirm_sec=0.05, yield_to_physical_mouse=False)
+        ctrl_two = HandMouseController(vptr_two, cfg_two)
+        primary_hand = HandDetectionResult(
+            detected=True,
+            confidence=0.95,
+            palm_center=Point2D(0.5, 0.5),
+            pinch_ratio=0.85,
+            tracker_name="mediapipe",
+        )
+        second_hand = HandDetectionResult(
+            detected=True,
+            confidence=0.95,
+            palm_center=Point2D(0.25, 0.5),
+            pinch_ratio=0.30,
+            tracker_name="mediapipe",
+        )
+        s_aim = ctrl_two.update(GestureEvent(GestureType.POINT, 0.95, 1.0, primary_hand), now=1.0)
+        s_two = ctrl_two.update(
+            GestureEvent(GestureType.POINT, 0.95, 1.05, primary_hand),
+            now=1.05,
+            second=GestureEvent(GestureType.PINCH, 0.9, 1.05, second_hand),
+        )
+        assert s_two.two_hand, "two-hand telemetry missing"
+        assert s_two.second_action.startswith("ПКМ"), s_two.second_action
+        assert (s_two.target_x, s_two.target_y) == (s_aim.target_x, s_aim.target_y)
+        s_two_click = ctrl_two.update(
+            GestureEvent(GestureType.POINT, 0.95, 1.20, primary_hand),
+            now=1.20,
+            second=GestureEvent(GestureType.PINCH, 0.9, 1.20, second_hand),
+        )
+        assert s_two_click.last_click is not None and s_two_click.last_click.kind == "right"
+        lines.append("OK two-hand second-hand RMB at frozen target verified")
+
         # Verify ThreadedCameraReader + GestureRecognizer + draw_hand_overlay end-to-end
         from windows.camera import ThreadedCameraReader, create_camera
         from windows.hand_detection import GestureRecognizer, draw_hand_overlay

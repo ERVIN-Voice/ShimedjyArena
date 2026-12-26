@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import math
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 from typing import Literal
 
@@ -104,6 +104,20 @@ class HandMouseConfig:
     # Hand loss grace period (prevents dropping drag on 1-2 dropped camera frames)
     hand_loss_grace_sec: float = 0.25
 
+    # ------------------------------------------------------------------
+    # Two-hand mode: the leading hand drives the cursor, the second hand
+    # fires system actions without ever moving the pointer (zero misclicks).
+    # ------------------------------------------------------------------
+    two_hand_enabled: bool = True
+    second_pinch_confirm_sec: float = 0.07    # second-hand pinch -> instant RMB
+    second_pinch_cooldown_sec: float = 0.55
+    second_peace_confirm_sec: float = 0.10    # second-hand peace -> double click
+    second_peace_cooldown_sec: float = 0.70
+    second_clutch_on_fist: bool = True        # second-hand fist freezes the cursor
+    second_palm_scroll: bool = True           # second-hand open palm scrolls the wheel
+    second_scroll_sensitivity: float = 30.0   # wheel notches per normalized height
+    emergency_stop_hold_sec: float = 0.6      # both fists held -> pause / resume
+
     def active_zone_rect(self) -> tuple[float, float, float, float]:
         x0 = max(0.02, min(0.42, float(self.active_zone_x0)))
         x1 = max(x0 + 0.18, min(0.98, float(self.active_zone_x1)))
@@ -140,6 +154,11 @@ class HandMouseFrameState:
     last_click: ClickFlash | None = None
     yielded_to_mouse: bool = False
     pinch_ratio: float = 1.0
+    # Two-hand telemetry (second hand never moves the cursor)
+    two_hand: bool = False
+    second_gesture: GestureType | None = None
+    second_action: str = ""
+    emergency_paused: bool = False
 
 
 def extract_aim_point(
@@ -248,6 +267,20 @@ class HandMouseController:
         self._scroll_last_y: float | None = None
         self._scroll_accum: float = 0.0
 
+        # Two-hand state: second hand triggers actions at the frozen target pixel
+        self._second_gesture: GestureType = GestureType.NONE
+        self._second_start_t: float = 0.0
+        self._second_fired: bool = False
+        self._second_last_click_t: float = -1e9
+        self._second_scroll_last_y: float | None = None
+        self._second_scroll_accum: float = 0.0
+        self._second_scroll_dir: float = 0.0
+        self._second_clutch: bool = False
+        self._second_label: str = ""
+        self._both_fist_since: float | None = None
+        self._emergency_latch: bool = False
+        self._emergency_paused: bool = False
+
         # Hand-loss grace & click pulse feedback
         self._last_hand_seen_t: float = 0.0
         self._last_click_flash: ClickFlash | None = None
@@ -278,6 +311,9 @@ class HandMouseController:
         self._right_click_fired = False
         self._scroll_last_y = None
         self._scroll_accum = 0.0
+        self._second_scroll_last_y = None
+        self._second_scroll_accum = 0.0
+        self._second_fired = False
 
     def reset(self) -> None:
         self.release_all()
@@ -320,8 +356,209 @@ class HandMouseController:
         self._pinch_click_fired = False
         self._locked_pos = None
 
-    def update(self, event: GestureEvent, *, now: float | None = None) -> HandMouseFrameState:
-        """Process one camera gesture event and update OS cursor / clicks / targeting state."""
+    # ------------------------------------------------------------------
+    # Two-hand layer
+    # ------------------------------------------------------------------
+
+    @property
+    def emergency_paused(self) -> bool:
+        """True while the gesture emergency stop (both fists) is engaged."""
+        return self._emergency_paused
+
+    def set_emergency_paused(self, paused: bool) -> None:
+        self._emergency_paused = bool(paused)
+        if self._emergency_paused:
+            self.release_all()
+
+    def _reset_second_state(self) -> None:
+        self._second_gesture = GestureType.NONE
+        self._second_fired = False
+        self._second_scroll_last_y = None
+        self._second_scroll_accum = 0.0
+        self._second_scroll_dir = 0.0
+        self._second_clutch = False
+        self._second_label = ""
+
+    def _update_emergency_stop(
+        self,
+        event: GestureEvent,
+        second_gesture: GestureType | None,
+        t: float,
+    ) -> None:
+        both_fists = (
+            event.hand.detected
+            and event.gesture == GestureType.FIST
+            and second_gesture == GestureType.FIST
+        )
+        if not both_fists:
+            self._both_fist_since = None
+            self._emergency_latch = False
+            return
+        if self._both_fist_since is None:
+            self._both_fist_since = t
+        held = t - self._both_fist_since
+        if not self._emergency_latch and held >= max(0.2, self.config.emergency_stop_hold_sec):
+            self._emergency_paused = not self._emergency_paused
+            self._emergency_latch = True
+            self.release_all()
+
+    def _handle_second(self, second: GestureEvent | None, t: float) -> None:
+        """Second hand: RMB / double click / clutch / scroll. Never moves the cursor."""
+        if second is None or not second.hand.detected:
+            self._reset_second_state()
+            return
+
+        gesture = second.gesture
+        if gesture != self._second_gesture:
+            self._second_gesture = gesture
+            self._second_start_t = t
+            self._second_fired = False
+
+        held = max(0.0, t - self._second_start_t)
+        self._second_scroll_dir = 0.0
+        self._second_clutch = False
+
+        if gesture == GestureType.PINCH:
+            if (
+                not self._second_fired
+                and held >= max(0.03, self.config.second_pinch_confirm_sec)
+                and (t - self._second_last_click_t) >= self.config.second_pinch_cooldown_sec
+            ):
+                x, y = self._target_x, self._target_y
+                self.pointer.click("right", x=x, y=y)
+                self._second_fired = True
+                self._second_last_click_t = t
+                self._last_right_click_t = t
+                self._last_click_flash = ClickFlash(kind="right", x=x, y=y, timestamp=t)
+                self._second_label = "ПКМ ✓"
+            else:
+                self._second_label = "ПКМ ✓" if self._second_fired else "ПКМ"
+            return
+
+        if gesture == GestureType.PEACE:
+            if (
+                not self._second_fired
+                and held >= max(0.04, self.config.second_peace_confirm_sec)
+                and (t - self._second_last_click_t) >= self.config.second_peace_cooldown_sec
+            ):
+                x, y = self._target_x, self._target_y
+                self.pointer.double_click("left", x=x, y=y)
+                self._second_fired = True
+                self._second_last_click_t = t
+                self._last_left_click_t = t
+                self._last_left_click_pos = (x, y)
+                self._last_click_flash = ClickFlash(kind="double", x=x, y=y, timestamp=t)
+                self._second_label = "2×ЛКМ ✓"
+            else:
+                self._second_label = "2×ЛКМ ✓" if self._second_fired else "2×ЛКМ"
+            return
+
+        if gesture == GestureType.FIST:
+            self._second_clutch = bool(self.config.second_clutch_on_fist)
+            self._second_label = "ЗАМОРОЗКА" if self._second_clutch else "КУЛАК"
+            return
+
+        if gesture == GestureType.RECEIVE_PET and self.config.second_palm_scroll:
+            palm = second.smoothed_palm or second.hand.palm_center
+            if palm is None:
+                return
+            palm_y = palm.y
+            if self._second_scroll_last_y is None:
+                self._second_scroll_last_y = palm_y
+                self._second_scroll_accum = 0.0
+                self._second_label = "СКРОЛЛ ⇅"
+                return
+            dy = self._second_scroll_last_y - palm_y  # palm up -> wheel up
+            if abs(dy) >= self.config.scroll_deadzone_norm:
+                self._second_scroll_accum += dy * self.config.second_scroll_sensitivity
+                self._second_scroll_last_y = palm_y
+                if abs(self._second_scroll_accum) >= 0.45:
+                    notches = round(self._second_scroll_accum, 2)
+                    self.pointer.scroll(notches, horizontal=False)
+                    self._second_scroll_dir = 1.0 if notches > 0 else -1.0
+                    self._second_scroll_accum = 0.0
+            self._second_label = "СКРОЛЛ ▲" if self._second_scroll_dir > 0 else (
+                "СКРОЛЛ ▼" if self._second_scroll_dir < 0 else "СКРОЛЛ ⇅"
+            )
+            return
+
+        self._second_label = ""
+
+    def update(
+        self,
+        event: GestureEvent,
+        *,
+        now: float | None = None,
+        second: GestureEvent | None = None,
+    ) -> HandMouseFrameState:
+        """Process a camera frame.
+
+        `event` is the leading hand (cursor + LMB/drag).
+        `second` is the optional second hand: it fires RMB / double click / clutch / scroll
+        at the frozen target pixel and never moves the cursor.
+        """
+        t = time.monotonic() if now is None else float(now)
+        two_hand = bool(
+            second is not None and second.hand.detected and self.config.two_hand_enabled
+        )
+        second_gesture = second.gesture if two_hand and second is not None else None
+
+        if two_hand and self.config.enabled:
+            self._update_emergency_stop(event, second_gesture, t)
+            self._handle_second(second, t)
+        else:
+            if not (
+                event.hand.detected
+                and event.gesture == GestureType.FIST
+                and second_gesture == GestureType.FIST
+            ):
+                self._both_fist_since = None
+                self._emergency_latch = False
+            self._reset_second_state()
+
+        # Emergency stop stays engaged until both fists are shown again (or F8/panel resume)
+        if self._emergency_paused and self.config.enabled:
+            self.release_all()
+            cx, cy = self._target_x, self._target_y
+            return HandMouseFrameState(
+                mode=PointerMode.PAUSED,
+                target_x=cx,
+                target_y=cy,
+                raw_screen_x=cx,
+                raw_screen_y=cy,
+                target_locked=False,
+                confirm_progress=0.0,
+                pending_action="СТОП-КРАН",
+                gesture=event.gesture,
+                hand_detected=event.hand.detected,
+                last_click=self._last_click_flash,
+                pinch_ratio=event.hand.pinch_ratio,
+                two_hand=two_hand,
+                second_gesture=second_gesture,
+                second_action="✊✊ снять стоп-кран",
+                emergency_paused=True,
+            )
+
+        state = self._update_primary(event, now=t, movement_locked=self._second_clutch)
+        if not two_hand:
+            return state
+        return replace(
+            state,
+            two_hand=True,
+            second_gesture=second_gesture,
+            second_action=self._second_label,
+            emergency_paused=self._emergency_paused,
+            scroll_direction=state.scroll_direction or self._second_scroll_dir,
+        )
+
+    def _update_primary(
+        self,
+        event: GestureEvent,
+        *,
+        now: float | None = None,
+        movement_locked: bool = False,
+    ) -> HandMouseFrameState:
+        """Process the leading-hand gesture and update OS cursor / clicks / targeting state."""
         t = time.monotonic() if now is None else float(now)
         bounds = self.pointer.get_screen_bounds()
 
@@ -665,6 +902,25 @@ class HandMouseController:
         # ------------------------------------------------------------------
         # 6) NORMAL AIMING (POINT / open hand / neutral hand)
         # ------------------------------------------------------------------
+        if movement_locked:
+            # Second hand is holding a fist -> cursor frozen, primary hand can reposition freely
+            self._locked_pos = (self._target_x, self._target_y)
+            self._last_mode = PointerMode.CLUTCH
+            return HandMouseFrameState(
+                mode=PointerMode.CLUTCH,
+                target_x=self._target_x,
+                target_y=self._target_y,
+                raw_screen_x=raw_ix,
+                raw_screen_y=raw_iy,
+                target_locked=True,
+                confirm_progress=0.0,
+                pending_action="ВТОРАЯ ДЕРЖИТ",
+                gesture=gesture,
+                hand_detected=True,
+                last_click=self._last_click_flash,
+                pinch_ratio=hand.pinch_ratio,
+            )
+
         self._locked_pos = None
         filt_x = self._fx.filter(raw_fx, t)
         filt_y = self._fy.filter(raw_fy, t)
