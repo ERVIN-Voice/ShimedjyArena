@@ -270,7 +270,8 @@ class TwoHandPhoneController(
             val wasDragging = dragging
             dragging = false
             if (wasDragging) {
-                return hud(pair, CursorMode.DRAG, "🤏↺ Отпустил", PhoneCommand(PhoneCommandType.DRAG_END, cursorX, cursorY))
+                // Drag is over: back to plain aiming, while still lifting the injected touch
+                return hud(pair, CursorMode.AIM, "🤏↺ Отпустил", PhoneCommand(PhoneCommandType.DRAG_END, cursorX, cursorY))
             }
         }
 
